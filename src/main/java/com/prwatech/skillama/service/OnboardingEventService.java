@@ -506,6 +506,14 @@ public class OnboardingEventService implements EventAccessSupport {
             }
             event.setRegistrationClosesAt(request.getRegistrationClosesAt());
             event.setEndsAt(request.getEndsAt());
+        } else {
+            // Admins may extend (or shorten) coupon apply window and feature eligibility after create.
+            if (request.getRegistrationClosesAt() != null) {
+                event.setRegistrationClosesAt(request.getRegistrationClosesAt());
+            }
+            if (request.getEndsAt() != null) {
+                event.setEndsAt(request.getEndsAt());
+            }
         }
         event.setName(request.getName().trim());
         event.setOrganizerName(blankToNull(request.getOrganizerName()));
@@ -547,16 +555,6 @@ public class OnboardingEventService implements EventAccessSupport {
                 && request.getCreditsPerStudent() != null
                 && Double.compare(request.getCreditsPerStudent(), event.getCreditsPerStudent()) != 0) {
             throw new IllegalArgumentException("Credits per student cannot be changed");
-        }
-        if (request.getRegistrationClosesAt() != null
-                && event.getRegistrationClosesAt() != null
-                && !request.getRegistrationClosesAt().equals(event.getRegistrationClosesAt())) {
-            throw new IllegalArgumentException("Coupon end cannot be changed");
-        }
-        if (request.getEndsAt() != null
-                && event.getEndsAt() != null
-                && !request.getEndsAt().equals(event.getEndsAt())) {
-            throw new IllegalArgumentException("Feature eligibility end cannot be changed");
         }
         if (request.getReferralCode() != null && !request.getReferralCode().isBlank()
                 && event.getReferralCode() != null

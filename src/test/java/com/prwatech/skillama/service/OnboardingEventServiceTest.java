@@ -266,6 +266,48 @@ class OnboardingEventServiceTest {
     }
 
     @Test
+    void couponAndFeatureDatesCanBeExtendedAfterCreate() {
+        service.create(creditRequest(40.0), "admin");
+        service.publish("evt1", "admin");
+        LocalDateTime originalClose = stored.get().getRegistrationClosesAt();
+        LocalDateTime originalEnds = stored.get().getEndsAt();
+
+        LocalDateTime extendedClose = originalClose.plusDays(14);
+        LocalDateTime extendedEnds = originalEnds.plusDays(30);
+        UpsertOnboardingEventRequest extend = creditRequest(40.0);
+        extend.setRegistrationClosesAt(extendedClose);
+        extend.setEndsAt(extendedEnds);
+        service.update("evt1", extend, "admin");
+
+        assertEquals(extendedClose, stored.get().getRegistrationClosesAt());
+        assertEquals(extendedEnds, stored.get().getEndsAt());
+        service.assertOpenForNewSignup(stored.get().getReferralCode());
+    }
+
+    @Test
+    void extendingCouponEndRestoresJoinAfterPriorCouponExpiry() {
+        service.create(publishedCredit(), "admin");
+        stored.get().setRegistrationClosesAt(IndiaTime.now().minusMinutes(1));
+        assertEquals(OnboardingEventService.COUPON_EXPIRED, assertThrows(IllegalStateException.class,
+                () -> service.assertOpenForNewSignup(stored.get().getReferralCode())).getMessage());
+
+        UpsertOnboardingEventRequest extend = creditRequest(40.0);
+        extend.setRegistrationClosesAt(IndiaTime.now().plusDays(7));
+        extend.setEndsAt(IndiaTime.now().plusDays(30));
+        service.update("evt1", extend, "admin");
+        service.assertOpenForNewSignup(stored.get().getReferralCode());
+    }
+
+    @Test
+    void updateRejectsCrossedCouponAndFeatureDates() {
+        service.create(creditRequest(40.0), "admin");
+        UpsertOnboardingEventRequest bad = creditRequest(40.0);
+        bad.setRegistrationClosesAt(IndiaTime.now().plusDays(40));
+        bad.setEndsAt(IndiaTime.now().plusDays(10));
+        assertThrows(IllegalArgumentException.class, () -> service.update("evt1", bad, "admin"));
+    }
+
+    @Test
     void closeReopenAndEnd() {
         UpsertOnboardingEventRequest request = timeRequest(IndiaTime.now().plusDays(10));
         request.setPublish(true);

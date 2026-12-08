@@ -37,7 +37,10 @@ public class OnboardingEvent {
     /** Coupon/offer START — when the referral code starts accepting new students. */
     private LocalDateTime registrationOpensAt;
 
-    /** Coupon/offer END — last moment the code can be applied. Immutable after create. */
+    /**
+     * Coupon/offer END — last moment the code can be applied.
+     * Required on create; may be extended (or shortened) after create while keeping start < end <= feature end.
+     */
     private LocalDateTime registrationClosesAt;
 
     private LimitMode limitMode;
@@ -47,7 +50,7 @@ public class OnboardingEvent {
 
     /**
      * Feature eligibility END — mapped features/courses remain valid for joined students until this.
-     * Required for CREDIT and TIME. Immutable after create. Not used as the join cutoff.
+     * Required for CREDIT and TIME. May be extended after create. Not used as the join cutoff.
      */
     private LocalDateTime endsAt;
 
