@@ -361,6 +361,18 @@ class OnboardingEventServiceTest {
     }
 
     @Test
+    void legacyTimeEventWithoutCouponEndStillUsesEndsAtAsApplyCutoff() {
+        UpsertOnboardingEventRequest request = timeRequest(IndiaTime.now().plusDays(5));
+        request.setPublish(true);
+        service.create(request, "admin");
+        stored.get().setRegistrationClosesAt(null);
+        service.assertOpenForNewSignup(stored.get().getReferralCode());
+        stored.get().setEndsAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(OnboardingEventService.EVENT_ENDED, assertThrows(IllegalStateException.class,
+                () -> service.assertOpenForNewSignup(stored.get().getReferralCode())).getMessage());
+    }
+
+    @Test
     void joinedStudentKeepsFeaturesAfterCouponEndUntilEligibilityEnds() {
         service.create(publishedCredit(), "admin");
         User student = student("u1");

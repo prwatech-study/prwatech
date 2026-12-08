@@ -595,8 +595,15 @@ public class OnboardingEventService implements EventAccessSupport {
         if (event.getRegistrationOpensAt() != null && now.isBefore(event.getRegistrationOpensAt())) {
             throw new IllegalStateException(NOT_OPEN_YET);
         }
-        if (event.getRegistrationClosesAt() != null && now.isAfter(event.getRegistrationClosesAt())) {
-            throw new IllegalStateException(COUPON_EXPIRED);
+        if (event.getRegistrationClosesAt() != null) {
+            if (now.isAfter(event.getRegistrationClosesAt())) {
+                throw new IllegalStateException(COUPON_EXPIRED);
+            }
+        } else if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
+                && event.getEndsAt() != null
+                && now.isAfter(event.getEndsAt())) {
+            // Legacy TIME events stored before registrationClosesAt existed.
+            throw new IllegalStateException(EVENT_ENDED);
         }
     }
 
