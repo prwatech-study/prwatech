@@ -13,8 +13,11 @@ public class UpsertOnboardingEventRequest {
     private String trainerName;
     private LocalDate eventDate;
     private LocalDateTime registrationOpensAt;
+    /** Coupon/offer END — last moment the code can be applied. */
+    private LocalDateTime registrationClosesAt;
     private String limitMode;
     private Double creditsPerStudent;
+    /** Feature eligibility END for joined students. Required for CREDIT and TIME. */
     private LocalDateTime endsAt;
     private List<String> featureCodes;
     private List<String> courseIds;

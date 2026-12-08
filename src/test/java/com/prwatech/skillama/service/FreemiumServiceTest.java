@@ -460,6 +460,60 @@ class FreemiumServiceTest {
     }
 
     @Test
+    void newSignupWithValidEventCodeJoinsAndUnlocksMappedAccess() {
+        when(onboardingEventService.isEventCode("EVT-CAMPUS1")).thenReturn(true);
+        when(onboardingEventService.resolveSignupCourse("EVT-CAMPUS1", "course-python"))
+                .thenReturn("course-python");
+        when(userContactService.normalizeEmail(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userRepository.findByEmail(any())).thenReturn(Optional.empty());
+        when(userRepository.findByEmailIgnoreCase(any())).thenReturn(Optional.empty());
+        when(userRepository.save(any())).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            if (user.getId() == null) {
+                user.setId("new-event-user");
+            }
+            return user;
+        });
+
+        FreemiumRegisterRequestDTO request = new FreemiumRegisterRequestDTO();
+        request.setName("Ada");
+        request.setEmail("ada-event@example.com");
+        request.setPhone("9876543210");
+        request.setReferralCode("EVT-CAMPUS1");
+        request.setFreemiumCourseId("course-python");
+
+        User saved = service.registerFreemiumUser(request);
+
+        assertEquals("new-event-user", saved.getId());
+        assertTrue(Boolean.TRUE.equals(saved.getOnboardingCompleted()));
+        verify(onboardingEventService).assertOpenForNewSignup("EVT-CAMPUS1");
+        verify(onboardingEventService).resolveSignupCourse("EVT-CAMPUS1", "course-python");
+        verify(onboardingEventService).joinNewStudent(saved, "EVT-CAMPUS1", "course-python");
+        verify(userCourseAccessService, never()).applyUserChosenFreemiumCourse(any(), any());
+    }
+
+    @Test
+    void eventSignupRejectsWhenCouponWindowIsClosed() {
+        when(onboardingEventService.isEventCode("EVT-CAMPUS1")).thenReturn(true);
+        doThrow(new IllegalStateException(OnboardingEventService.COUPON_EXPIRED))
+                .when(onboardingEventService).assertOpenForNewSignup("EVT-CAMPUS1");
+        when(userContactService.normalizeEmail(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        FreemiumRegisterRequestDTO request = new FreemiumRegisterRequestDTO();
+        request.setName("Ada");
+        request.setEmail("ada@example.com");
+        request.setPhone("9876543210");
+        request.setReferralCode("EVT-CAMPUS1");
+        request.setFreemiumCourseId("course-python");
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.registerFreemiumUser(request));
+        assertEquals(OnboardingEventService.COUPON_EXPIRED, error.getMessage());
+        verify(userRepository, never()).save(any());
+        verify(onboardingEventService, never()).joinNewStudent(any(), any(), any());
+    }
+
+    @Test
     void applyReferralRejectsEventCodes() {
         when(onboardingEventService.isEventCode("EVT-CAMPUS1")).thenReturn(true);
 

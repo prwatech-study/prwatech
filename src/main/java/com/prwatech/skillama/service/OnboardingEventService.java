@@ -44,7 +44,8 @@ import java.util.concurrent.ThreadLocalRandom;
 @RequiredArgsConstructor
 public class OnboardingEventService implements EventAccessSupport {
 
-    public static final String NOT_OPEN_YET = "This event code is not open yet.";
+    public static final String NOT_OPEN_YET = "This coupon is not valid yet. It has not started.";
+    public static final String COUPON_EXPIRED = "This coupon is no longer valid.";
     public static final String EVENT_ENDED = "This event has ended.";
     public static final String NOT_ACCEPTING = "This event is no longer accepting new students.";
     public static final String NEW_STUDENTS_ONLY = "This code is only for new students.";
@@ -194,10 +195,12 @@ public class OnboardingEventService implements EventAccessSupport {
         if (event.getStatus() != OnboardingEvent.Status.CLOSED) {
             throw new IllegalArgumentException("Only a closed event can be reopened");
         }
-        if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
-                && event.getEndsAt() != null
-                && IndiaTime.now().isAfter(event.getEndsAt())) {
+        LocalDateTime now = IndiaTime.now();
+        if (event.getEndsAt() != null && now.isAfter(event.getEndsAt())) {
             throw new IllegalArgumentException(EVENT_ENDED);
+        }
+        if (event.getRegistrationClosesAt() != null && now.isAfter(event.getRegistrationClosesAt())) {
+            throw new IllegalArgumentException(COUPON_EXPIRED);
         }
         event.setStatus(OnboardingEvent.Status.OPEN);
         event.setUpdatedAt(IndiaTime.now());
@@ -299,7 +302,7 @@ public class OnboardingEventService implements EventAccessSupport {
                 .eventName(event.getName())
                 .limitMode(event.getLimitMode().name())
                 .creditsRemaining(remaining)
-                .endsAt(event.getLimitMode() == OnboardingEvent.LimitMode.TIME ? event.getEndsAt() : null)
+                .endsAt(event.getEndsAt())
                 .build();
     }
 
@@ -316,9 +319,7 @@ public class OnboardingEventService implements EventAccessSupport {
         if (event == null) {
             return Gate.NONE;
         }
-        if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
-                && event.getEndsAt() != null
-                && IndiaTime.now().isAfter(event.getEndsAt())) {
+        if (event.getEndsAt() != null && IndiaTime.now().isAfter(event.getEndsAt())) {
             revert(membership, EventMembership.RevertReason.EXPIRED);
             return Gate.NONE;
         }
@@ -440,7 +441,7 @@ public class OnboardingEventService implements EventAccessSupport {
         LocalDateTime now = IndiaTime.now();
         for (EventMembership membership : membershipRepository.findByStatus(EventMembership.Status.ACTIVE)) {
             OnboardingEvent event = eventRepository.findById(membership.getEventId()).orElse(null);
-            if (event == null || event.getLimitMode() != OnboardingEvent.LimitMode.TIME || event.getEndsAt() == null) {
+            if (event == null || event.getEndsAt() == null) {
                 continue;
             }
             if (now.isAfter(event.getEndsAt())) {
@@ -483,27 +484,35 @@ public class OnboardingEventService implements EventAccessSupport {
                 : event.getLimitMode();
         if (creating) {
             event.setLimitMode(mode);
+            if (request.getRegistrationClosesAt() == null) {
+                throw new IllegalArgumentException("Coupon end date is required");
+            }
+            if (request.getEndsAt() == null) {
+                throw new IllegalArgumentException("Feature eligibility end is required");
+            }
+            if (!request.getEndsAt().isAfter(IndiaTime.now())) {
+                throw new IllegalArgumentException("Feature eligibility end is already in the past");
+            }
             if (mode == OnboardingEvent.LimitMode.CREDIT) {
-                if (request.getEndsAt() != null) {
-                    throw new IllegalArgumentException("Credit events cannot have an expiry");
-                }
                 if (request.getCreditsPerStudent() == null || request.getCreditsPerStudent() <= 0) {
                     throw new IllegalArgumentException("Credits per student must be greater than zero");
                 }
                 event.setCreditsPerStudent(request.getCreditsPerStudent());
-                event.setEndsAt(null);
             } else {
                 if (request.getCreditsPerStudent() != null) {
                     throw new IllegalArgumentException("Time events cannot have credits per student");
                 }
-                if (request.getEndsAt() == null) {
-                    throw new IllegalArgumentException("Expiry is required");
-                }
-                if (!request.getEndsAt().isAfter(IndiaTime.now())) {
-                    throw new IllegalArgumentException("Expiry is already in the past");
-                }
-                event.setEndsAt(request.getEndsAt());
                 event.setCreditsPerStudent(null);
+            }
+            event.setRegistrationClosesAt(request.getRegistrationClosesAt());
+            event.setEndsAt(request.getEndsAt());
+        } else {
+            // Admins may extend (or shorten) coupon apply window and feature eligibility after create.
+            if (request.getRegistrationClosesAt() != null) {
+                event.setRegistrationClosesAt(request.getRegistrationClosesAt());
+            }
+            if (request.getEndsAt() != null) {
+                event.setEndsAt(request.getEndsAt());
             }
         }
         event.setName(request.getName().trim());
@@ -517,11 +526,13 @@ public class OnboardingEventService implements EventAccessSupport {
             event.setRegistrationOpensAt(opens);
         }
         LocalDateTime opens = event.getRegistrationOpensAt();
-        if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
-                && event.getEndsAt() != null
-                && opens != null
-                && !event.getEndsAt().isAfter(opens)) {
-            throw new IllegalArgumentException("Expiry is before registration opens");
+        LocalDateTime closes = event.getRegistrationClosesAt();
+        LocalDateTime ends = event.getEndsAt();
+        if (opens != null && closes != null && !closes.isAfter(opens)) {
+            throw new IllegalArgumentException("Coupon end must be after coupon start");
+        }
+        if (closes != null && ends != null && ends.isBefore(closes)) {
+            throw new IllegalArgumentException("Feature eligibility end cannot be before coupon end");
         }
         event.setFeatureCodes(normalizeFeatures(request.getFeatureCodes()));
         event.setCourseIds(normalizeCourses(request.getCourseIds()));
@@ -544,11 +555,6 @@ public class OnboardingEventService implements EventAccessSupport {
                 && request.getCreditsPerStudent() != null
                 && Double.compare(request.getCreditsPerStudent(), event.getCreditsPerStudent()) != 0) {
             throw new IllegalArgumentException("Credits per student cannot be changed");
-        }
-        if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
-                && request.getEndsAt() != null
-                && !request.getEndsAt().equals(event.getEndsAt())) {
-            throw new IllegalArgumentException("Expiry cannot be changed");
         }
         if (request.getReferralCode() != null && !request.getReferralCode().isBlank()
                 && event.getReferralCode() != null
@@ -587,9 +593,14 @@ public class OnboardingEventService implements EventAccessSupport {
         if (event.getRegistrationOpensAt() != null && now.isBefore(event.getRegistrationOpensAt())) {
             throw new IllegalStateException(NOT_OPEN_YET);
         }
-        if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
+        if (event.getRegistrationClosesAt() != null) {
+            if (now.isAfter(event.getRegistrationClosesAt())) {
+                throw new IllegalStateException(COUPON_EXPIRED);
+            }
+        } else if (event.getLimitMode() == OnboardingEvent.LimitMode.TIME
                 && event.getEndsAt() != null
                 && now.isAfter(event.getEndsAt())) {
+            // Legacy TIME events stored before registrationClosesAt existed.
             throw new IllegalStateException(EVENT_ENDED);
         }
     }
@@ -868,6 +879,7 @@ public class OnboardingEventService implements EventAccessSupport {
                 .trainerName(event.getTrainerName())
                 .eventDate(event.getEventDate())
                 .registrationOpensAt(event.getRegistrationOpensAt())
+                .registrationClosesAt(event.getRegistrationClosesAt())
                 .limitMode(event.getLimitMode() == null ? null : event.getLimitMode().name())
                 .creditsPerStudent(event.getCreditsPerStudent())
                 .endsAt(event.getEndsAt())
