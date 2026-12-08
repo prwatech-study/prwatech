@@ -89,6 +89,11 @@ public class UserCourseServiceImpl implements UserCourseService {
             dto.setStatus(status);
             dto.setEnrolledAt(enrollment.getEnrolledAt());
             dto.setLastAccessed(progress.getLastAccessed());
+            if (enrollment.getEnrollmentType() != null) {
+                dto.setEnrollmentType(enrollment.getEnrollmentType().name());
+                dto.setFreemiumFree(enrollment.getEnrollmentType()
+                        == UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM);
+            }
             
             return dto;
         })

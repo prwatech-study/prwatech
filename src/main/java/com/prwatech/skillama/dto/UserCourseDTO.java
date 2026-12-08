@@ -21,6 +21,10 @@ public class UserCourseDTO {
     private Integer totalLectures;
     private Integer completedLectures;
     private String status;
+    /** Enrollment type name, e.g. USER_SELECTED_FREEMIUM / EVENT / PURCHASED. */
+    private String enrollmentType;
+    /** True when this is the learner's retained freemium (Free) course. */
+    private Boolean freemiumFree;
 
     @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime enrolledAt;

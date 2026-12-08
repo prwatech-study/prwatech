@@ -6,12 +6,14 @@ import com.prwatech.skillama.model.EventMembership;
 import com.prwatech.skillama.model.OnboardingEvent;
 import com.prwatech.skillama.model.User;
 import com.prwatech.skillama.model.UserCourseEnrollment;
+import com.prwatech.skillama.model.UserCourseProgress;
 import com.prwatech.skillama.notification.NotificationEventType;
 import com.prwatech.skillama.repository.CourseRepository;
 import com.prwatech.skillama.repository.EventMembershipRepository;
 import com.prwatech.skillama.repository.OnboardingEventRepository;
 import com.prwatech.skillama.repository.SkillamaUserRepository;
 import com.prwatech.skillama.repository.UserCourseEnrollmentRepository;
+import com.prwatech.skillama.repository.UserCourseProgressRepository;
 import com.prwatech.skillama.util.IndiaTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -53,6 +55,7 @@ class OnboardingEventServiceTest {
     @Mock private SkillamaUserRepository userRepository;
     @Mock private CourseRepository courseRepository;
     @Mock private UserCourseEnrollmentRepository enrollmentRepository;
+    @Mock private UserCourseProgressRepository progressRepository;
     @Mock private UserCourseAccessService userCourseAccessService;
     @Mock private AdminAuditService adminAuditService;
     @Mock private NotificationSettingsService notificationSettingsService;
@@ -62,12 +65,16 @@ class OnboardingEventServiceTest {
     private final AtomicReference<OnboardingEvent> stored = new AtomicReference<>();
     private final List<EventMembership> memberships = new ArrayList<>();
     private final Map<String, User> users = new HashMap<>();
+    private final Map<String, UserCourseProgress> progressByCourse = new HashMap<>();
 
     @BeforeEach
     void setUp() {
         service = new OnboardingEventService(eventRepository, membershipRepository, userRepository,
-                courseRepository, enrollmentRepository, userCourseAccessService, adminAuditService,
-                notificationSettingsService, skillamaHtmlMailer);
+                courseRepository, enrollmentRepository, progressRepository, userCourseAccessService,
+                adminAuditService, notificationSettingsService, skillamaHtmlMailer);
+        progressByCourse.clear();
+        when(progressRepository.findByUserIdAndCourseId(anyString(), anyString())).thenAnswer(inv ->
+                Optional.ofNullable(progressByCourse.get(inv.getArgument(1))));
         when(eventRepository.save(any())).thenAnswer(inv -> {
             OnboardingEvent event = inv.getArgument(0);
             if (event.getId() == null) {
@@ -448,6 +455,96 @@ class OnboardingEventServiceTest {
                 eq(UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM));
         verify(userCourseAccessService).enrollIfAbsent(eq("u1"), eq("c1"),
                 eq(UserCourseEnrollment.EnrollmentType.EVENT));
+    }
+
+    @Test
+    void multiCourseEventJoinWithoutCoursePickUsesFirstMappedCourse() {
+        UpsertOnboardingEventRequest request = publishedCredit();
+        request.setCourseIds(List.of("c1", "c2"));
+        service.create(request, "admin");
+        User student = student("u1");
+        service.joinNewStudent(student, stored.get().getReferralCode(), null);
+        assertEquals("c1", student.getChosenFreemiumCourseId());
+        assertEquals("c1", memberships.get(0).getRetainedCourseId());
+        verify(userCourseAccessService).enrollIfAbsent(eq("u1"), eq("c1"),
+                eq(UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM));
+        verify(userCourseAccessService).enrollIfAbsent(eq("u1"), eq("c2"),
+                eq(UserCourseEnrollment.EnrollmentType.EVENT));
+    }
+
+    @Test
+    void offerEndRetainsHighestProgressCourseAmongEventCourses() {
+        UpsertOnboardingEventRequest request = publishedCredit();
+        request.setCourseIds(List.of("c1", "c2"));
+        service.create(request, "admin");
+        User student = student("u1");
+        service.joinNewStudent(student, stored.get().getReferralCode(), null);
+        assertEquals("c1", memberships.get(0).getRetainedCourseId());
+
+        UserCourseProgress low = new UserCourseProgress();
+        low.setUserId("u1");
+        low.setCourseId("c1");
+        low.setProgress(10);
+        low.setLastAccessed(IndiaTime.now().minusDays(1));
+        progressByCourse.put("c1", low);
+        UserCourseProgress high = new UserCourseProgress();
+        high.setUserId("u1");
+        high.setCourseId("c2");
+        high.setProgress(55);
+        high.setLastAccessed(IndiaTime.now().minusHours(2));
+        progressByCourse.put("c2", high);
+
+        UserCourseEnrollment e1 = new UserCourseEnrollment();
+        e1.setUserId("u1");
+        e1.setCourseId("c1");
+        e1.setEnrollmentType(UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM);
+        e1.setStatus(UserCourseEnrollment.EnrollmentStatus.ACTIVE);
+        UserCourseEnrollment e2 = new UserCourseEnrollment();
+        e2.setUserId("u1");
+        e2.setCourseId("c2");
+        e2.setEnrollmentType(UserCourseEnrollment.EnrollmentType.EVENT);
+        e2.setStatus(UserCourseEnrollment.EnrollmentStatus.ACTIVE);
+        when(enrollmentRepository.findByUserId("u1")).thenReturn(List.of(e1, e2));
+
+        stored.get().setEndsAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(EventAccessSupport.Gate.NONE, service.gate(student));
+        assertEquals("c2", memberships.get(0).getRetainedCourseId());
+        assertEquals("c2", student.getChosenFreemiumCourseId());
+        assertEquals(UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM, e2.getEnrollmentType());
+        assertEquals(UserCourseEnrollment.EnrollmentStatus.ACTIVE, e2.getStatus());
+        assertEquals(UserCourseEnrollment.EnrollmentStatus.INACTIVE, e1.getStatus());
+    }
+
+    @Test
+    void offerEndWithZeroProgressKeepsFirstMappedCourse() {
+        UpsertOnboardingEventRequest request = publishedCredit();
+        request.setCourseIds(List.of("c1", "c2"));
+        service.create(request, "admin");
+        User student = student("u1");
+        service.joinNewStudent(student, stored.get().getReferralCode(), "c2");
+        assertEquals("c2", memberships.get(0).getRetainedCourseId());
+
+        stored.get().setEndsAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(EventAccessSupport.Gate.NONE, service.gate(student));
+        assertEquals("c1", memberships.get(0).getRetainedCourseId());
+        assertEquals("c1", student.getChosenFreemiumCourseId());
+    }
+
+    @Test
+    void equalProgressPrefersMoreRecentlyAccessedCourse() {
+        assertEquals("c1", service.pickRetainedCourseByProgress("u1", List.of("c1", "c2"), "c2"));
+
+        UserCourseProgress a = new UserCourseProgress();
+        a.setCourseId("c1");
+        a.setProgress(40);
+        a.setLastAccessed(IndiaTime.now().minusDays(3));
+        progressByCourse.put("c1", a);
+        UserCourseProgress b = new UserCourseProgress();
+        b.setCourseId("c2");
+        b.setProgress(40);
+        b.setLastAccessed(IndiaTime.now().minusHours(1));
+        progressByCourse.put("c2", b);
+        assertEquals("c2", service.pickRetainedCourseByProgress("u1", List.of("c1", "c2"), "c1"));
     }
 
     @Test
