@@ -13,12 +13,14 @@ import com.prwatech.skillama.model.EventMembership;
 import com.prwatech.skillama.model.OnboardingEvent;
 import com.prwatech.skillama.model.User;
 import com.prwatech.skillama.model.UserCourseEnrollment;
+import com.prwatech.skillama.model.UserCourseProgress;
 import com.prwatech.skillama.notification.NotificationEventType;
 import com.prwatech.skillama.repository.CourseRepository;
 import com.prwatech.skillama.repository.EventMembershipRepository;
 import com.prwatech.skillama.repository.OnboardingEventRepository;
 import com.prwatech.skillama.repository.SkillamaUserRepository;
 import com.prwatech.skillama.repository.UserCourseEnrollmentRepository;
+import com.prwatech.skillama.repository.UserCourseProgressRepository;
 import com.prwatech.skillama.util.IndiaTime;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -65,6 +67,7 @@ public class OnboardingEventService implements EventAccessSupport {
     private final SkillamaUserRepository userRepository;
     private final CourseRepository courseRepository;
     private final UserCourseEnrollmentRepository enrollmentRepository;
+    private final UserCourseProgressRepository progressRepository;
     private final UserCourseAccessService userCourseAccessService;
     private final AdminAuditService adminAuditService;
     private final NotificationSettingsService notificationSettingsService;
@@ -610,11 +613,10 @@ public class OnboardingEventService implements EventAccessSupport {
         if (courses.isEmpty()) {
             throw new IllegalArgumentException("At least one course is required");
         }
+        // Event signup never asks the learner to pick: blank → provisional first mapped course.
+        // Final retention after offer end is recomputed from progress in revert().
         if (requestedCourseId == null || requestedCourseId.isBlank()) {
-            if (courses.size() == 1) {
-                return courses.get(0);
-            }
-            throw new IllegalArgumentException("Please choose a course to start with");
+            return courses.get(0);
         }
         String trimmed = requestedCourseId.trim();
         if (!courses.contains(trimmed)) {
@@ -694,11 +696,23 @@ public class OnboardingEventService implements EventAccessSupport {
         if (membership.getStatus() == EventMembership.Status.REVERTED) {
             return;
         }
+        OnboardingEvent event = eventRepository.findById(membership.getEventId()).orElse(null);
+        List<String> eventCourses = event == null || event.getCourseIds() == null
+                ? List.of()
+                : event.getCourseIds();
+        String retained = pickRetainedCourseByProgress(membership.getUserId(), eventCourses,
+                membership.getRetainedCourseId());
+        membership.setRetainedCourseId(retained);
         membership.setStatus(EventMembership.Status.REVERTED);
         membership.setRevertReason(reason);
         membership.setRevertedAt(IndiaTime.now());
         membershipRepository.save(membership);
-        String retained = membership.getRetainedCourseId();
+        if (retained != null) {
+            userRepository.findById(membership.getUserId()).ifPresent(user -> {
+                user.setChosenFreemiumCourseId(retained);
+                userRepository.save(user);
+            });
+        }
         for (UserCourseEnrollment enrollment : enrollmentRepository.findByUserId(membership.getUserId())) {
             if (PROTECTED_TYPES.contains(enrollment.getEnrollmentType())) {
                 continue;
@@ -715,6 +729,53 @@ public class OnboardingEventService implements EventAccessSupport {
                 enrollmentRepository.save(enrollment);
             }
         }
+    }
+
+    /**
+     * After offer end keep one freemium course from the event list:
+     * highest progress; tie → most recent lastAccessed; still tied → earlier event.courseIds index.
+     * Zero progress / never opened → first course in event.courseIds.
+     */
+    String pickRetainedCourseByProgress(String userId, List<String> eventCourses, String fallbackRetained) {
+        if (eventCourses == null || eventCourses.isEmpty()) {
+            return fallbackRetained;
+        }
+        if (eventCourses.size() == 1) {
+            return eventCourses.get(0);
+        }
+        String bestCourse = null;
+        int bestProgress = -1;
+        LocalDateTime bestAccessed = null;
+        int bestIndex = Integer.MAX_VALUE;
+        for (int i = 0; i < eventCourses.size(); i++) {
+            String courseId = eventCourses.get(i);
+            UserCourseProgress progress = progressRepository.findByUserIdAndCourseId(userId, courseId)
+                    .orElse(null);
+            int pct = progress == null || progress.getProgress() == null ? 0 : progress.getProgress();
+            LocalDateTime accessed = progress == null ? null : progress.getLastAccessed();
+            boolean better = false;
+            if (pct > bestProgress) {
+                better = true;
+            } else if (pct == bestProgress) {
+                if (accessed != null && (bestAccessed == null || accessed.isAfter(bestAccessed))) {
+                    better = true;
+                } else if ((accessed == null && bestAccessed == null) || (accessed != null && accessed.equals(bestAccessed))) {
+                    if (i < bestIndex) {
+                        better = true;
+                    }
+                }
+            }
+            if (better) {
+                bestCourse = courseId;
+                bestProgress = pct;
+                bestAccessed = accessed;
+                bestIndex = i;
+            }
+        }
+        if (bestCourse == null || bestProgress <= 0) {
+            return eventCourses.get(0);
+        }
+        return bestCourse;
     }
 
     private void notifySpendThresholds(OnboardingEvent event) {
