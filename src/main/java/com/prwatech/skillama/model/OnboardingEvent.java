@@ -34,15 +34,21 @@ public class OnboardingEvent {
     /** The day the booth or session happens. Registration open time is separate. */
     private LocalDate eventDate;
 
-    /** When the referral code starts accepting new students. */
+    /** Coupon/offer START — when the referral code starts accepting new students. */
     private LocalDateTime registrationOpensAt;
+
+    /** Coupon/offer END — last moment the code can be applied. Immutable after create. */
+    private LocalDateTime registrationClosesAt;
 
     private LimitMode limitMode;
 
     /** Display credits per student. Credit mode only. Immutable after create. */
     private Double creditsPerStudent;
 
-    /** Shared access end. Time mode only. Immutable after create. */
+    /**
+     * Feature eligibility END — mapped features/courses remain valid for joined students until this.
+     * Required for CREDIT and TIME. Immutable after create. Not used as the join cutoff.
+     */
     private LocalDateTime endsAt;
 
     @Builder.Default

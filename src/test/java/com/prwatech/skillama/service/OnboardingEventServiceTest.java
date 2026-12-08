@@ -152,18 +152,33 @@ class OnboardingEventServiceTest {
     }
 
     @Test
-    void rejectsCrossedModeFieldsAndExpiryBeforeOpen() {
-        UpsertOnboardingEventRequest creditWithEnd = creditRequest(100.0);
-        creditWithEnd.setEndsAt(IndiaTime.now().plusDays(10));
-        assertThrows(IllegalArgumentException.class, () -> service.create(creditWithEnd, "admin"));
+    void creditEventRequiresCouponEndAndFeatureEligibilityEnd() {
+        UpsertOnboardingEventRequest missingCloses = creditRequest(100.0);
+        missingCloses.setRegistrationClosesAt(null);
+        assertThrows(IllegalArgumentException.class, () -> service.create(missingCloses, "admin"));
 
+        UpsertOnboardingEventRequest missingEnds = creditRequest(100.0);
+        missingEnds.setEndsAt(null);
+        assertThrows(IllegalArgumentException.class, () -> service.create(missingEnds, "admin"));
+    }
+
+    @Test
+    void rejectsCrossedModeFieldsAndExpiryBeforeOpen() {
         UpsertOnboardingEventRequest timeWithCredits = timeRequest(IndiaTime.now().plusMonths(3));
         timeWithCredits.setCreditsPerStudent(10.0);
         assertThrows(IllegalArgumentException.class, () -> service.create(timeWithCredits, "admin"));
 
-        UpsertOnboardingEventRequest earlyEnd = timeRequest(IndiaTime.now().plusDays(1));
-        earlyEnd.setRegistrationOpensAt(IndiaTime.now().plusDays(2));
-        assertThrows(IllegalArgumentException.class, () -> service.create(earlyEnd, "admin"));
+        UpsertOnboardingEventRequest closesBeforeOpen = creditRequest(100.0);
+        closesBeforeOpen.setRegistrationOpensAt(IndiaTime.now().plusDays(2));
+        closesBeforeOpen.setRegistrationClosesAt(IndiaTime.now().plusDays(1));
+        closesBeforeOpen.setEndsAt(IndiaTime.now().plusDays(3));
+        assertThrows(IllegalArgumentException.class, () -> service.create(closesBeforeOpen, "admin"));
+
+        UpsertOnboardingEventRequest endsBeforeClose = creditRequest(100.0);
+        endsBeforeClose.setRegistrationOpensAt(IndiaTime.now().minusHours(1));
+        endsBeforeClose.setRegistrationClosesAt(IndiaTime.now().plusDays(5));
+        endsBeforeClose.setEndsAt(IndiaTime.now().plusDays(2));
+        assertThrows(IllegalArgumentException.class, () -> service.create(endsBeforeClose, "admin"));
     }
 
     @Test
@@ -225,19 +240,26 @@ class OnboardingEventServiceTest {
         double credits = stored.get().getCreditsPerStudent();
         UpsertOnboardingEventRequest mode = creditRequest(40.0);
         mode.setLimitMode("TIME");
-        mode.setEndsAt(IndiaTime.now().plusDays(30));
+        mode.setRegistrationClosesAt(null);
+        mode.setEndsAt(null);
         assertThrows(IllegalArgumentException.class, () -> service.update("evt1", mode, "admin"));
         assertEquals(credits, stored.get().getCreditsPerStudent());
 
         UpsertOnboardingEventRequest amount = creditRequest(90.0);
+        amount.setRegistrationClosesAt(null);
+        amount.setEndsAt(null);
         assertThrows(IllegalArgumentException.class, () -> service.update("evt1", amount, "admin"));
 
         UpsertOnboardingEventRequest code = creditRequest(40.0);
+        code.setRegistrationClosesAt(null);
+        code.setEndsAt(null);
         code.setReferralCode("EVT-OTHER1");
         assertThrows(IllegalArgumentException.class, () -> service.update("evt1", code, "admin"));
 
         stored.get().setStatus(OnboardingEvent.Status.ENDED);
         UpsertOnboardingEventRequest courses = creditRequest(40.0);
+        courses.setRegistrationClosesAt(null);
+        courses.setEndsAt(null);
         courses.setCourseIds(List.of("c1", "c2"));
         assertThrows(IllegalArgumentException.class, () -> service.update("evt1", courses, "admin"));
         assertThrows(IllegalArgumentException.class, () -> service.reopen("evt1", "admin"));
@@ -310,15 +332,68 @@ class OnboardingEventServiceTest {
     }
 
     @Test
-    void timeEventAllowsJoinAtExpiryAndRejectsOneSecondLater() {
-        LocalDateTime end = IndiaTime.now().plusSeconds(2);
-        UpsertOnboardingEventRequest request = timeRequest(end);
+    void couponAllowsJoinAtCouponEndAndRejectsOneSecondLater() {
+        LocalDateTime couponEnd = IndiaTime.now().plusSeconds(2);
+        UpsertOnboardingEventRequest request = timeRequest(IndiaTime.now().plusDays(10));
+        request.setRegistrationClosesAt(couponEnd);
         request.setPublish(true);
         service.create(request, "admin");
         service.assertOpenForNewSignup(stored.get().getReferralCode());
-        stored.get().setEndsAt(IndiaTime.now().minusSeconds(1));
-        assertEquals(OnboardingEventService.EVENT_ENDED, assertThrows(IllegalStateException.class,
+        stored.get().setRegistrationClosesAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(OnboardingEventService.COUPON_EXPIRED, assertThrows(IllegalStateException.class,
                 () -> service.assertOpenForNewSignup(stored.get().getReferralCode())).getMessage());
+    }
+
+    @Test
+    void couponWindowBlocksJoinBeforeStartAndAfterCouponEnd() {
+        UpsertOnboardingEventRequest request = publishedCredit();
+        request.setRegistrationOpensAt(IndiaTime.now().plusHours(2));
+        request.setRegistrationClosesAt(IndiaTime.now().plusDays(2));
+        request.setEndsAt(IndiaTime.now().plusDays(10));
+        service.create(request, "admin");
+        assertEquals(OnboardingEventService.NOT_OPEN_YET, assertThrows(IllegalStateException.class,
+                () -> service.assertOpenForNewSignup(stored.get().getReferralCode())).getMessage());
+
+        stored.get().setRegistrationOpensAt(IndiaTime.now().minusHours(1));
+        stored.get().setRegistrationClosesAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(OnboardingEventService.COUPON_EXPIRED, assertThrows(IllegalStateException.class,
+                () -> service.assertOpenForNewSignup(stored.get().getReferralCode())).getMessage());
+    }
+
+    @Test
+    void joinedStudentKeepsFeaturesAfterCouponEndUntilEligibilityEnds() {
+        service.create(publishedCredit(), "admin");
+        User student = student("u1");
+        service.joinNewStudent(student, stored.get().getReferralCode(), "c1");
+        stored.get().setRegistrationClosesAt(IndiaTime.now().minusMinutes(1));
+        assertEquals(EventAccessSupport.Gate.COVERED, service.gate(student));
+        assertTrue(service.grantsHiddenFeature("u1", "ai_tutor"));
+        assertEquals(stored.get().getEndsAt(), service.learnerAccess(student).getEndsAt());
+
+        stored.get().setEndsAt(IndiaTime.now().minusSeconds(1));
+        assertEquals(EventAccessSupport.Gate.NONE, service.gate(student));
+        assertEquals(EventMembership.Status.REVERTED, memberships.get(0).getStatus());
+        assertEquals(EventMembership.RevertReason.EXPIRED, memberships.get(0).getRevertReason());
+    }
+
+    @Test
+    void registrationWithEventCodeUnlocksMappedFeaturesAndCourses() {
+        UpsertOnboardingEventRequest request = publishedCredit();
+        request.setCourseIds(List.of("c1", "c2"));
+        request.setFeatureCodes(List.of("ai_tutor", "code_lab"));
+        service.create(request, "admin");
+        User student = student("u1");
+        service.joinNewStudent(student, stored.get().getReferralCode(), "c2");
+        assertEquals("c2", student.getChosenFreemiumCourseId());
+        assertEquals("c2", memberships.get(0).getRetainedCourseId());
+        assertTrue(service.grantsHiddenFeature("u1", "ai_tutor"));
+        assertTrue(service.grantsHiddenFeature("u1", "code_lab"));
+        assertTrue(service.deniesLiveFeature("u1", "ai_exam"));
+        assertEquals(EventAccessSupport.Gate.COVERED, service.gate(student));
+        verify(userCourseAccessService).enrollIfAbsent(eq("u1"), eq("c2"),
+                eq(UserCourseEnrollment.EnrollmentType.USER_SELECTED_FREEMIUM));
+        verify(userCourseAccessService).enrollIfAbsent(eq("u1"), eq("c1"),
+                eq(UserCourseEnrollment.EnrollmentType.EVENT));
     }
 
     @Test
@@ -431,6 +506,8 @@ class OnboardingEventServiceTest {
         when(enrollmentRepository.findByUserId("u1")).thenReturn(List.of(oldRetained));
 
         UpsertOnboardingEventRequest edit = creditRequest(40.0);
+        edit.setRegistrationClosesAt(null);
+        edit.setEndsAt(null);
         edit.setCourseIds(List.of("c2"));
         service.update("evt1", edit, "admin");
         assertEquals("c2", memberships.get(0).getRetainedCourseId());
@@ -444,6 +521,8 @@ class OnboardingEventServiceTest {
         service.joinNewStudent(student, stored.get().getReferralCode(), "c1");
         memberships.get(0).setStatus(EventMembership.Status.REVERTED);
         UpsertOnboardingEventRequest edit = creditRequest(40.0);
+        edit.setRegistrationClosesAt(null);
+        edit.setEndsAt(null);
         edit.setCourseIds(List.of("c1", "c2"));
         service.update("evt1", edit, "admin");
         verify(userCourseAccessService, never()).enrollIfAbsent(eq("u1"), eq("c2"), any());
@@ -532,6 +611,9 @@ class OnboardingEventServiceTest {
         request.setEventDate(LocalDate.now().plusDays(1));
         request.setLimitMode("CREDIT");
         request.setCreditsPerStudent(credits);
+        request.setRegistrationOpensAt(IndiaTime.now().minusHours(1));
+        request.setRegistrationClosesAt(IndiaTime.now().plusDays(7));
+        request.setEndsAt(IndiaTime.now().plusDays(30));
         request.setCourseIds(List.of("c1"));
         request.setFeatureCodes(List.of("ai_tutor", "code_lab"));
         return request;
@@ -540,7 +622,6 @@ class OnboardingEventServiceTest {
     private UpsertOnboardingEventRequest publishedCredit() {
         UpsertOnboardingEventRequest request = creditRequest(40.0);
         request.setPublish(true);
-        request.setRegistrationOpensAt(IndiaTime.now().minusHours(1));
         return request;
     }
 
@@ -548,8 +629,10 @@ class OnboardingEventServiceTest {
         UpsertOnboardingEventRequest request = creditRequest(null);
         request.setLimitMode("TIME");
         request.setCreditsPerStudent(null);
-        request.setEndsAt(endsAt);
         request.setRegistrationOpensAt(IndiaTime.now().minusHours(1));
+        request.setEndsAt(endsAt);
+        // Coupon end may equal feature end; create validation requires opens < closes <= ends.
+        request.setRegistrationClosesAt(endsAt);
         return request;
     }
 

@@ -16,6 +16,7 @@ public class OnboardingEventSummaryDTO {
     private String trainerName;
     private LocalDate eventDate;
     private LocalDateTime registrationOpensAt;
+    private LocalDateTime registrationClosesAt;
     private String limitMode;
     private Double creditsPerStudent;
     private LocalDateTime endsAt;
