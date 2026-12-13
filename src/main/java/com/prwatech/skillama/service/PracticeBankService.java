@@ -38,6 +38,8 @@ public class PracticeBankService {
 
     private static final String[] DIFFICULTIES = {"easy", "medium", "hard"};
     private static final int MAX_PROBLEMS_PER_TOPIC = 2;
+    /** Global DSA publishes Python always; Java is attached only when its reference also passes QA. */
+    private static final List<String> GLOBAL_PUBLISH_LANGUAGES = List.of("python", "java");
 
     private final PracticeProblemRepository problemRepository;
     private final CourseRepository courseRepository;
@@ -196,14 +198,8 @@ public class PracticeBankService {
         if (draft == null || !StringUtils.hasText(draft.getTitle())) {
             return "missing title";
         }
-        String ref = draft.getReferenceSolution() != null
-                ? draft.getReferenceSolution().get(language) : null;
-        if (!StringUtils.hasText(ref) && draft.getReferenceSolution() != null) {
-            ref = draft.getReferenceSolution().values().stream().findFirst().orElse(null);
-        }
-        if (!StringUtils.hasText(ref)) {
-            return "missing referenceSolution";
-        }
+        boolean global = PracticeBanks.isGlobal(courseId);
+        List<String> requested = global ? GLOBAL_PUBLISH_LANGUAGES : List.of(language);
 
         List<Map<String, Object>> cases = new ArrayList<>();
         appendCases(cases, draft.getVisibleTests());
@@ -212,38 +208,32 @@ public class PracticeBankService {
             return "fewer than 2 test cases";
         }
 
-        CompilerCatalog.Profile profile = CompilerCatalog.resolve(language, language);
-        if (profile.kind() == CompilerCatalog.Kind.NONE || profile.lambdaFamily() == null) {
-            return "unsupported language profile: " + language;
-        }
-        String runtime = profile.select(null) != null ? profile.select(null).id() : null;
-        if (runtime == null) {
-            return "no runtime for language: " + language;
-        }
-
-        CompilerSandboxService.JudgeResult judged;
-        try {
-            judged = compilerSandboxService.judge(
-                    profile.lambdaFamily(), runtime, ref, profile.preferPytest(), cases);
-        } catch (Exception e) {
-            log.warn("Practice bank QA judge failed: {}", e.getMessage());
-            return "judge error: " + e.getMessage();
-        }
-        if (judged.getPassed() != judged.getTotal() || judged.getTotal() == 0) {
-            String detail = judged.getPassed() + "/" + judged.getTotal();
-            if (judged.getTotal() == 0 && StringUtils.hasText(judged.getError())) {
-                detail += "; " + judged.getError();
-            } else if (judged.getCases() != null && !judged.getCases().isEmpty()) {
-                var firstFail = judged.getCases().stream()
-                        .filter(c -> c.getVerdict() != null && !"AC".equals(c.getVerdict()))
-                        .findFirst()
-                        .orElse(null);
-                if (firstFail != null) {
-                    detail += "; first=" + firstFail.getVerdict()
-                            + (StringUtils.hasText(firstFail.getError()) ? (" " + firstFail.getError()) : "");
+        List<String> published = new ArrayList<>();
+        Map<String, String> publishedRefs = new HashMap<>();
+        Map<String, String> publishedStarters = new HashMap<>();
+        for (String lang : requested) {
+            String ref = referenceFor(draft, lang, !global);
+            if (!StringUtils.hasText(ref)) {
+                if (global && !"python".equals(lang)) {
+                    log.warn("Practice bank skipping {} — no reference solution", lang);
+                    continue;
                 }
+                return "missing referenceSolution for " + lang;
             }
-            return "reference failed QA (" + detail + ")";
+            String fail = judgeReference(lang, ref, cases);
+            if (fail == null) {
+                published.add(lang);
+                publishedRefs.put(lang, ref);
+                String starter = draft.getStarterCode() != null ? draft.getStarterCode().get(lang) : null;
+                publishedStarters.put(lang, StringUtils.hasText(starter) ? starter : "");
+            } else if (global && !"python".equals(lang)) {
+                log.warn("Practice bank Java QA skipped: {}", fail);
+            } else {
+                return fail;
+            }
+        }
+        if (published.isEmpty() || (global && !published.contains("python"))) {
+            return "python reference failed QA";
         }
 
         Set<String> tags = new LinkedHashSet<>();
@@ -258,27 +248,73 @@ public class PracticeBankService {
                 .difficulty(StringUtils.hasText(draft.getDifficulty())
                         ? draft.getDifficulty().toLowerCase(Locale.ROOT) : "medium")
                 .topicTags(new ArrayList<>(tags))
-                .languages(draft.getLanguages() != null && !draft.getLanguages().isEmpty()
-                        ? draft.getLanguages() : List.of(language))
-                .publishedLanguages(List.of(language))
+                .languages(new ArrayList<>(published))
+                .publishedLanguages(new ArrayList<>(published))
                 .statementMd(draft.getStatementMd())
                 .constraints(draft.getConstraints())
                 .ioSpec("stdin_stdout")
                 .timeLimitMs(draft.getTimeLimitMs() != null ? draft.getTimeLimitMs() : 2000)
-                .starterCode(draft.getStarterCode() != null ? draft.getStarterCode() : new HashMap<>())
+                .starterCode(publishedStarters)
                 .visibleTests(toModelTests(draft.getVisibleTests()))
                 .hiddenTests(toModelTests(draft.getHiddenTests()))
-                .referenceSolution(draft.getReferenceSolution() != null
-                        ? draft.getReferenceSolution() : new HashMap<>())
+                .referenceSolution(publishedRefs)
                 .editorialMd(draft.getEditorialMd())
                 .generationStatus("published")
-                .provenance(PracticeBanks.isGlobal(courseId)
+                .provenance(global
                         ? "ai_generate_practice_problem_global"
                         : "ai_generate_practice_problem")
                 .generatedAt(IndiaTime.now())
                 .build();
         problemRepository.save(problem);
         return null;
+    }
+
+    private static String referenceFor(GeneratedPracticeProblemDTO draft, String language, boolean allowFirst) {
+        if (draft.getReferenceSolution() == null) {
+            return null;
+        }
+        String ref = draft.getReferenceSolution().get(language);
+        if (!StringUtils.hasText(ref) && allowFirst) {
+            ref = draft.getReferenceSolution().values().stream().findFirst().orElse(null);
+        }
+        return ref;
+    }
+
+    /** @return null when the reference passes every case. */
+    private String judgeReference(String language, String ref, List<Map<String, Object>> cases) {
+        CompilerCatalog.Profile profile = CompilerCatalog.resolve(language, language);
+        if (profile.kind() == CompilerCatalog.Kind.NONE || profile.lambdaFamily() == null) {
+            return "unsupported language profile: " + language;
+        }
+        String runtime = profile.select(null) != null ? profile.select(null).id() : null;
+        if (runtime == null) {
+            return "no runtime for language: " + language;
+        }
+        CompilerSandboxService.JudgeResult judged;
+        try {
+            judged = compilerSandboxService.judge(
+                    profile.lambdaFamily(), runtime, ref, profile.preferPytest(), cases);
+        } catch (Exception e) {
+            log.warn("Practice bank QA judge failed: {}", e.getMessage());
+            return "judge error: " + e.getMessage();
+        }
+        if (judged.getPassed() == judged.getTotal() && judged.getTotal() > 0) {
+            return null;
+        }
+        String detail = judged.getPassed() + "/" + judged.getTotal();
+        if (judged.getTotal() == 0 && StringUtils.hasText(judged.getError())) {
+            detail += "; " + judged.getError();
+        } else if (judged.getCases() != null && !judged.getCases().isEmpty()) {
+            var firstFail = judged.getCases().stream()
+                    .filter(c -> c.getVerdict() != null && !"AC".equals(c.getVerdict()))
+                    .findFirst()
+                    .orElse(null);
+            if (firstFail != null) {
+                detail += "; first=" + firstFail.getVerdict()
+                        + (StringUtils.hasText(firstFail.getError()) ? (" " + firstFail.getError()) : "");
+            }
+        }
+        return language + " reference failed QA (" + detail + ")";
     }
 
     private static void appendCases(List<Map<String, Object>> out, List<GeneratedPracticeProblemDTO.TestCaseDTO> tests) {
