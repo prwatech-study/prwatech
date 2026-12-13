@@ -48,6 +48,9 @@ public class PracticeBankService {
 
     private final Set<String> regenerating = ConcurrentHashMap.newKeySet();
 
+    /** Last finished regenerate summary per courseId (saved/rejected/finishedAt). */
+    private final ConcurrentHashMap<String, Map<String, Object>> lastResults = new ConcurrentHashMap<>();
+
     public Map<String, Object> startRegenerate(String courseId, String actorUserId) {
         if (!StringUtils.hasText(courseId)) {
             throw new IllegalArgumentException("courseId is required");
@@ -66,6 +69,12 @@ public class PracticeBankService {
                 doRegenerate(courseId, actorUserId);
             } catch (Exception e) {
                 log.error("Practice bank regenerate failed for {}: {}", courseId, e.getMessage(), e);
+                Map<String, Object> failed = new HashMap<>();
+                failed.put("saved", 0);
+                failed.put("rejected", 0);
+                failed.put("error", e.getMessage() != null ? e.getMessage() : "regenerate failed");
+                failed.put("finishedAt", IndiaTime.now().toString());
+                lastResults.put(courseId, failed);
             } finally {
                 regenerating.remove(courseId);
             }
@@ -73,7 +82,30 @@ public class PracticeBankService {
         return Map.of(
                 "status", "started",
                 "courseId", courseId,
-                "bankKind", PracticeBanks.bankKindFor(courseId));
+                "bankKind", PracticeBanks.bankKindFor(courseId),
+                "running", true);
+    }
+
+    /** Admin/owner poll: whether a bank fill is still running + published problem count. */
+    public Map<String, Object> getStatus(String courseId) {
+        if (!StringUtils.hasText(courseId)) {
+            throw new IllegalArgumentException("courseId is required");
+        }
+        Map<String, Object> out = new HashMap<>();
+        out.put("courseId", courseId);
+        out.put("bankKind", PracticeBanks.bankKindFor(courseId));
+        out.put("running", regenerating.contains(courseId));
+        out.put("problemCount", problemRepository.findByCourseId(courseId).size());
+        Map<String, Object> last = lastResults.get(courseId);
+        if (last != null) {
+            out.put("lastSaved", last.get("saved"));
+            out.put("lastRejected", last.get("rejected"));
+            out.put("lastFinishedAt", last.get("finishedAt"));
+            if (last.get("error") != null) {
+                out.put("lastError", last.get("error"));
+            }
+        }
+        return out;
     }
 
     private void doRegenerate(String courseId, String actorUserId) {
@@ -125,6 +157,11 @@ public class PracticeBankService {
                 }
             }
         }
+        Map<String, Object> summary = new HashMap<>();
+        summary.put("saved", saved);
+        summary.put("rejected", rejected);
+        summary.put("finishedAt", IndiaTime.now().toString());
+        lastResults.put(courseId, summary);
         log.info("Practice bank regenerate finished courseId={} bankKind={} saved={} rejected={}",
                 courseId, PracticeBanks.bankKindFor(courseId), saved, rejected);
     }

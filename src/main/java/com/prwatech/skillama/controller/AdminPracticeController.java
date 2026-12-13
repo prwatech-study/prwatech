@@ -7,6 +7,7 @@ import com.prwatech.skillama.repository.PracticeProblemRepository;
 import com.prwatech.skillama.repository.PracticeUserProgressRepository;
 import com.prwatech.skillama.repository.SkillamaUserRepository;
 import com.prwatech.skillama.service.AdminPermissionService;
+import com.prwatech.skillama.service.PracticeBankService;
 import com.prwatech.skillama.service.SkillamaAuthSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -37,6 +38,7 @@ public class AdminPracticeController {
     private final SkillamaUserRepository userRepository;
     private final SkillamaAuthSupport authSupport;
     private final AdminPermissionService adminPermissionService;
+    private final PracticeBankService practiceBankService;
 
     @GetMapping("/progress")
     public ResponseEntity<?> progress(
@@ -47,6 +49,25 @@ public class AdminPracticeController {
         }
         adminPermissionService.requireAdminOrOwner(userId);
         return ResponseEntity.ok(buildRows(courseId));
+    }
+
+    /**
+     * Poll while OWNER regenerate runs in the background.
+     * Existing: POST /skillama/practice/courses/{courseId}/bank/regenerate
+     */
+    @GetMapping("/bank/status")
+    public ResponseEntity<?> bankStatus(
+            @RequestParam String courseId, HttpServletRequest request) {
+        String userId = authSupport.resolveUserIdFromRequest(request);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        adminPermissionService.requireAdminOrOwner(userId);
+        try {
+            return ResponseEntity.ok(practiceBankService.getStatus(courseId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
     }
 
     @GetMapping(value = "/progress.csv", produces = "text/csv")
