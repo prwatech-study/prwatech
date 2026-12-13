@@ -49,6 +49,8 @@ public class OrganizationService {
     private final OrgPermissionService orgPermissionService;
     private final OrgBrandingAssetService orgBrandingAssetService;
     private final PlatformThemeSettingsService platformThemeSettingsService;
+    private final PlatformProctoringDefaultsService platformProctoringDefaultsService;
+    private final ProctoringPolicyService proctoringPolicyService;
 
     public Page<OrganizationDTO> listOrganizations(int page, int size, OrganizationStatus status) {
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
@@ -162,8 +164,14 @@ public class OrganizationService {
         if (request.getPiiPolicy() != null) {
             security.setPiiPolicy(request.getPiiPolicy());
         }
-        if (request.getProctoring() != null) {
+        if (request.getProctoringCustomized() != null) {
+            security.setProctoringCustomized(request.getProctoringCustomized());
+        }
+        if (Boolean.TRUE.equals(security.isProctoringCustomized()) && request.getProctoring() != null) {
             security.setProctoring(request.getProctoring());
+        }
+        if (Boolean.FALSE.equals(request.getProctoringCustomized())) {
+            // Keep last custom copy for easy re-enable, but effective policy uses platform defaults.
         }
         org.setSecurity(security);
         org.setUpdatedAt(IndiaTime.now());
@@ -559,9 +567,9 @@ public class OrganizationService {
                         ? org.getSecurity().getAllowedEmailDomains() : List.of())
                 .requireSso(org.getSecurity() != null && org.getSecurity().isRequireSso())
                 .jitProvisioning(org.getSecurity() != null && org.getSecurity().isJitProvisioning())
-                .proctoring(org.getSecurity() != null && org.getSecurity().getProctoring() != null
-                        ? org.getSecurity().getProctoring()
-                        : OrganizationSecurity.ProctoringSettings.builder().build())
+                .proctoring(proctoringPolicyService.effectiveForOrg(org))
+                .proctoringCustomized(org.getSecurity() != null && org.getSecurity().isProctoringCustomized())
+                .platformProctoringDefaults(platformProctoringDefaultsService.getSettings())
                 .createdAt(org.getCreatedAt())
                 .activeUserCount(activeUsers)
                 .maxSeats(orgFeatureService.getMaxSeats(org.getId()))

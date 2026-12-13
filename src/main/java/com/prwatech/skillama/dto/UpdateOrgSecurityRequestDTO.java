@@ -19,6 +19,8 @@ public class UpdateOrgSecurityRequestDTO {
     private Boolean jitProvisioning;
     private OrganizationSecurity.OrganizationPiiPolicy piiPolicy;
     private OrganizationSecurity.ProctoringSettings proctoring;
+    /** When false, org inherits platform proctoring defaults. */
+    private Boolean proctoringCustomized;
     /** SSO config keyed by feature code, e.g. sso_google_workspace → { hostedDomain } */
     private Map<String, Map<String, Object>> ssoConfig;
 }

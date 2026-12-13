@@ -25,6 +25,13 @@ public class OrganizationSecurity {
     @Builder.Default
     private ProctoringSettings proctoring = new ProctoringSettings();
 
+    /**
+     * When false, learners inherit {@link com.prwatech.skillama.model.PlatformProctoringDefaults}.
+     * When true, {@link #proctoring} is used instead.
+     */
+    @Builder.Default
+    private boolean proctoringCustomized = false;
+
     @Data
     @Builder
     @NoArgsConstructor

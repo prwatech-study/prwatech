@@ -26,6 +26,7 @@ import com.prwatech.skillama.service.NotificationSettingsService;
 import com.prwatech.skillama.service.PlatformAiSettingsService;
 import com.prwatech.skillama.service.PlatformDemoVideoService;
 import com.prwatech.skillama.service.PlatformFeatureRolloutService;
+import com.prwatech.skillama.service.PlatformProctoringDefaultsService;
 import com.prwatech.skillama.service.PlatformThemeSettingsService;
 import com.prwatech.skillama.service.ProgressReconciliationService;
 import com.prwatech.skillama.service.ReferralShareService;
@@ -81,6 +82,7 @@ class AdminCourseAnalyticsControllerTest {
                 mock(LowCreditMailer.class),
                 mock(PlatformDemoVideoService.class),
                 mock(PlatformAiSettingsService.class),
+                mock(PlatformProctoringDefaultsService.class),
                 mock(PlatformFeatureRolloutService.class),
                 mock(PlatformThemeSettingsService.class),
                 mock(ReferralShareService.class),

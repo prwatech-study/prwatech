@@ -14,7 +14,10 @@ import org.springframework.util.StringUtils;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Resolve org proctoring flags + learner accommodations for assessment surfaces. */
+/**
+ * Resolve effective proctoring flags: platform defaults unless the org has customized,
+ * then merge learner accommodations for assessment surfaces.
+ */
 @Service
 @RequiredArgsConstructor
 public class ProctoringPolicyService {
@@ -22,17 +25,25 @@ public class ProctoringPolicyService {
     private final SkillamaUserRepository userRepository;
     private final OrganizationRepository organizationRepository;
     private final UserProfileRepository userProfileRepository;
+    private final PlatformProctoringDefaultsService platformProctoringDefaultsService;
 
     public OrganizationSecurity.ProctoringSettings settingsForUser(String userId) {
         if (!StringUtils.hasText(userId)) {
-            return OrganizationSecurity.ProctoringSettings.builder().build();
+            return platformProctoringDefaultsService.getSettings();
         }
         User user = userRepository.findById(userId).orElse(null);
         if (user == null || !StringUtils.hasText(user.getOrganizationId())) {
-            return OrganizationSecurity.ProctoringSettings.builder().build();
+            return platformProctoringDefaultsService.getSettings();
         }
         Organization org = organizationRepository.findById(user.getOrganizationId()).orElse(null);
-        if (org == null || org.getSecurity() == null || org.getSecurity().getProctoring() == null) {
+        return effectiveForOrg(org);
+    }
+
+    public OrganizationSecurity.ProctoringSettings effectiveForOrg(Organization org) {
+        if (org == null || org.getSecurity() == null || !org.getSecurity().isProctoringCustomized()) {
+            return platformProctoringDefaultsService.getSettings();
+        }
+        if (org.getSecurity().getProctoring() == null) {
             return OrganizationSecurity.ProctoringSettings.builder().build();
         }
         return org.getSecurity().getProctoring();

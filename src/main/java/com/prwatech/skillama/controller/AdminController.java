@@ -14,6 +14,7 @@ import com.prwatech.skillama.service.AdminService;
 import com.prwatech.skillama.service.CourseService;
 import com.prwatech.skillama.service.FreemiumService;
 import com.prwatech.skillama.service.PlatformAiSettingsService;
+import com.prwatech.skillama.service.PlatformProctoringDefaultsService;
 import com.prwatech.skillama.service.PlatformFeatureRolloutService;
 import com.prwatech.skillama.service.PlatformThemeSettingsService;
 import com.prwatech.skillama.service.PlatformDemoVideoService;
@@ -74,6 +75,7 @@ public class AdminController {
     private final LowCreditMailer lowCreditMailer;
     private final PlatformDemoVideoService platformDemoVideoService;
     private final PlatformAiSettingsService platformAiSettingsService;
+    private final PlatformProctoringDefaultsService platformProctoringDefaultsService;
     private final PlatformFeatureRolloutService platformFeatureRolloutService;
     private final PlatformThemeSettingsService platformThemeSettingsService;
     private final ReferralShareService referralShareService;
@@ -1768,6 +1770,50 @@ public class AdminController {
             adminService.requireOwner(userId);
             return ResponseEntity.ok(
                     new ApiResponse<>(200, platformAiSettingsService.updateDevMode(body, userId)));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(400, null));
+        } catch (RuntimeException e) {
+            if (e.getMessage() != null
+                    && (e.getMessage().contains("Only OWNER") || e.getMessage().contains("Owner access"))) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiResponse<>(403, null));
+            }
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        }
+    }
+
+    /**
+     * Existing: org security proctoring. Platform defaults apply unless org sets proctoringCustomized.
+     */
+    @GetMapping("/platform/proctoring-defaults")
+    public ResponseEntity<ApiResponse<PlatformProctoringDefaultsDTO>> getProctoringDefaults(
+            HttpServletRequest request) {
+        try {
+            String userId = extractUserIdFromRequest(request);
+            adminService.requireOwner(userId);
+            return ResponseEntity.ok(new ApiResponse<>(200, platformProctoringDefaultsService.getDto()));
+        } catch (RuntimeException e) {
+            if (e.getMessage() != null
+                    && (e.getMessage().contains("Only OWNER") || e.getMessage().contains("Owner access"))) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiResponse<>(403, null));
+            }
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        }
+    }
+
+    @PutMapping("/platform/proctoring-defaults")
+    public ResponseEntity<ApiResponse<PlatformProctoringDefaultsDTO>> updateProctoringDefaults(
+            @RequestBody PlatformProctoringDefaultsDTO body,
+            HttpServletRequest request) {
+        try {
+            String userId = extractUserIdFromRequest(request);
+            adminService.requireOwner(userId);
+            return ResponseEntity.ok(new ApiResponse<>(200,
+                    platformProctoringDefaultsService.update(
+                            body != null ? body.getSettings() : null, userId)));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(new ApiResponse<>(400, null));
         } catch (RuntimeException e) {
