@@ -230,7 +230,20 @@ public class PracticeBankService {
             return "judge error: " + e.getMessage();
         }
         if (judged.getPassed() != judged.getTotal() || judged.getTotal() == 0) {
-            return "reference failed QA (" + judged.getPassed() + "/" + judged.getTotal() + ")";
+            String detail = judged.getPassed() + "/" + judged.getTotal();
+            if (judged.getTotal() == 0 && StringUtils.hasText(judged.getError())) {
+                detail += "; " + judged.getError();
+            } else if (judged.getCases() != null && !judged.getCases().isEmpty()) {
+                var firstFail = judged.getCases().stream()
+                        .filter(c -> c.getVerdict() != null && !"AC".equals(c.getVerdict()))
+                        .findFirst()
+                        .orElse(null);
+                if (firstFail != null) {
+                    detail += "; first=" + firstFail.getVerdict()
+                            + (StringUtils.hasText(firstFail.getError()) ? (" " + firstFail.getError()) : "");
+                }
+            }
+            return "reference failed QA (" + detail + ")";
         }
 
         Set<String> tags = new LinkedHashSet<>();
