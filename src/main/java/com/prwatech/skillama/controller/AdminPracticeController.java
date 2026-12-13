@@ -54,16 +54,20 @@ public class AdminPracticeController {
     /**
      * Poll while OWNER regenerate runs in the background.
      * Existing: POST /skillama/practice/courses/{courseId}/bank/regenerate
+     * Omit {@code courseId} to list in-flight + recent jobs (for return-to-page UX).
      */
     @GetMapping("/bank/status")
     public ResponseEntity<?> bankStatus(
-            @RequestParam String courseId, HttpServletRequest request) {
+            @RequestParam(required = false) String courseId, HttpServletRequest request) {
         String userId = authSupport.resolveUserIdFromRequest(request);
         if (userId == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         adminPermissionService.requireAdminOrOwner(userId);
         try {
+            if (courseId == null || courseId.isBlank()) {
+                return ResponseEntity.ok(practiceBankService.listStatuses());
+            }
             return ResponseEntity.ok(practiceBankService.getStatus(courseId));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));

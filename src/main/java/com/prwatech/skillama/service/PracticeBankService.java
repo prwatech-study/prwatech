@@ -108,6 +108,22 @@ public class PracticeBankService {
         return out;
     }
 
+    /**
+     * Snapshot of in-flight and recently finished bank jobs (this JVM).
+     * Lets Admin Practice show status after navigating away and returning.
+     */
+    public List<Map<String, Object>> listStatuses() {
+        Set<String> ids = new LinkedHashSet<>();
+        ids.addAll(regenerating);
+        ids.addAll(lastResults.keySet());
+        ids.add(PracticeBanks.GLOBAL_COURSE_ID);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String id : ids) {
+            out.add(getStatus(id));
+        }
+        return out;
+    }
+
     private void doRegenerate(String courseId, String actorUserId) {
         User actor = StringUtils.hasText(actorUserId)
                 ? userRepository.findById(actorUserId).orElse(null) : null;
