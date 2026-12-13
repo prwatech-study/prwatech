@@ -46,7 +46,8 @@ public class PracticeService {
         private final com.prwatech.skillama.repository.CourseRepository courseRepository;
 
         public String resolveCompilerLanguage(String courseId) {
-            if (!StringUtils.hasText(courseId)) {
+            if (!StringUtils.hasText(courseId)
+                    || com.prwatech.skillama.util.PracticeBanks.isGlobal(courseId)) {
                 return "python";
             }
             return courseRepository.findById(courseId)

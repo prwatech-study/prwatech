@@ -1796,18 +1796,22 @@ public class SkillamaAiClient {
      */
     public GeneratedPracticeProblemDTO generatePracticeProblem(
             User user, String courseId, String course, String topic, String difficulty, String language) {
+        boolean global = com.prwatech.skillama.util.PracticeBanks.isGlobal(courseId);
         return meteredCall(user, "generate_practice_problem", courseId,
-                () -> generatePracticeProblemRaw(course, topic, difficulty, language));
+                () -> generatePracticeProblemRaw(course, topic, difficulty, language, global));
     }
 
     private GeneratedPracticeProblemDTO generatePracticeProblemRaw(
-            String course, String topic, String difficulty, String language) {
+            String course, String topic, String difficulty, String language, boolean global) {
         String url = resolveBaseUrl() + "/generate_practice_problem";
         Map<String, Object> body = new HashMap<>();
         body.put("course", course != null ? course : "");
         body.put("topic", topic != null ? topic : "arrays");
         body.put("difficulty", difficulty != null ? difficulty : "medium");
         body.put("language", language != null ? language : "python");
+        body.put("bankKind", global
+                ? com.prwatech.skillama.util.PracticeBanks.BANK_KIND_GLOBAL
+                : com.prwatech.skillama.util.PracticeBanks.BANK_KIND_COURSE);
 
         ResponseEntity<String> response;
         try {

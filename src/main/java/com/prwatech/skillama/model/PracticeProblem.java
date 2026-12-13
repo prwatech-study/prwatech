@@ -30,6 +30,9 @@ public class PracticeProblem {
     @Indexed
     private String courseId;
 
+    /** COURSE (default) or GLOBAL — derived from courseId sentinel when omitted. */
+    private String bankKind;
+
     private String title;
     private String difficulty;
     @Builder.Default

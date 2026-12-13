@@ -10,12 +10,14 @@ import com.prwatech.skillama.repository.CourseRepository;
 import com.prwatech.skillama.repository.PracticeProblemRepository;
 import com.prwatech.skillama.repository.SkillamaUserRepository;
 import com.prwatech.skillama.util.IndiaTime;
+import com.prwatech.skillama.util.PracticeBanks;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,8 +52,14 @@ public class PracticeBankService {
         if (!StringUtils.hasText(courseId)) {
             throw new IllegalArgumentException("courseId is required");
         }
+        if (!PracticeBanks.isGlobal(courseId) && courseRepository.findById(courseId).isEmpty()) {
+            throw new IllegalArgumentException("Course not found");
+        }
         if (!regenerating.add(courseId)) {
-            throw new IllegalStateException("A practice bank regenerate is already running for this course.");
+            throw new IllegalStateException(
+                    PracticeBanks.isGlobal(courseId)
+                            ? "A global practice bank regenerate is already running."
+                            : "A practice bank regenerate is already running for this course.");
         }
         CompletableFuture.runAsync(() -> {
             try {
@@ -62,25 +70,39 @@ public class PracticeBankService {
                 regenerating.remove(courseId);
             }
         });
-        return Map.of("status", "started", "courseId", courseId);
+        return Map.of(
+                "status", "started",
+                "courseId", courseId,
+                "bankKind", PracticeBanks.bankKindFor(courseId));
     }
 
     private void doRegenerate(String courseId, String actorUserId) {
-        Course course = courseRepository.findById(courseId)
-                .orElseThrow(() -> new IllegalArgumentException("Course not found"));
         User actor = StringUtils.hasText(actorUserId)
                 ? userRepository.findById(actorUserId).orElse(null) : null;
-        String courseName = course.getName() != null ? course.getName() : "Course";
-        String language = resolveLanguage(course);
 
-        List<String> topics = new ArrayList<>();
-        for (CourseCurriculum mod : curriculumRepository.findByCourseIdOrderByOrderAsc(courseId)) {
-            if (StringUtils.hasText(mod.getModuleName())) {
-                topics.add(mod.getModuleName().trim());
+        final String courseName;
+        final String language;
+        final List<String> topics;
+        final boolean global = PracticeBanks.isGlobal(courseId);
+
+        if (global) {
+            courseName = "Global DSA Practice";
+            language = "python";
+            topics = Arrays.asList(PracticeBanks.GLOBAL_DSA_TOPICS);
+        } else {
+            Course course = courseRepository.findById(courseId)
+                    .orElseThrow(() -> new IllegalArgumentException("Course not found"));
+            courseName = course.getName() != null ? course.getName() : "Course";
+            language = resolveLanguage(course);
+            topics = new ArrayList<>();
+            for (CourseCurriculum mod : curriculumRepository.findByCourseIdOrderByOrderAsc(courseId)) {
+                if (StringUtils.hasText(mod.getModuleName())) {
+                    topics.add(mod.getModuleName().trim());
+                }
             }
-        }
-        if (topics.isEmpty()) {
-            topics.add("Basics");
+            if (topics.isEmpty()) {
+                topics.add("Basics");
+            }
         }
 
         int saved = 0;
@@ -103,7 +125,8 @@ public class PracticeBankService {
                 }
             }
         }
-        log.info("Practice bank regenerate finished courseId={} saved={} rejected={}", courseId, saved, rejected);
+        log.info("Practice bank regenerate finished courseId={} bankKind={} saved={} rejected={}",
+                courseId, PracticeBanks.bankKindFor(courseId), saved, rejected);
     }
 
     private boolean validateAndSave(String courseId, String language, GeneratedPracticeProblemDTO draft) {
@@ -154,6 +177,7 @@ public class PracticeBankService {
 
         PracticeProblem problem = PracticeProblem.builder()
                 .courseId(courseId)
+                .bankKind(PracticeBanks.bankKindFor(courseId))
                 .title(draft.getTitle().trim())
                 .difficulty(StringUtils.hasText(draft.getDifficulty())
                         ? draft.getDifficulty().toLowerCase(Locale.ROOT) : "medium")
@@ -172,7 +196,9 @@ public class PracticeBankService {
                         ? draft.getReferenceSolution() : new HashMap<>())
                 .editorialMd(draft.getEditorialMd())
                 .generationStatus("published")
-                .provenance("ai_generate_practice_problem")
+                .provenance(PracticeBanks.isGlobal(courseId)
+                        ? "ai_generate_practice_problem_global"
+                        : "ai_generate_practice_problem")
                 .generatedAt(IndiaTime.now())
                 .build();
         problemRepository.save(problem);
