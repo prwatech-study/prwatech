@@ -27,5 +27,7 @@ public class AdminModuleQuizAttemptDTO {
     private Boolean passed;
     private Integer timeSpentSeconds;
     private Boolean overTimeLimit;
+    private Integer violationCount;
+    private Double riskScore;
     private LocalDateTime submittedAt;
 }

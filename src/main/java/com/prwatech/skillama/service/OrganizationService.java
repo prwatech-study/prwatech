@@ -30,7 +30,7 @@ public class OrganizationService {
 
     private static final Map<String, List<String>> PACKAGE_FEATURES = Map.of(
             "CORP_ENTERPRISE", List.of(
-                    "ai_tutor", "ai_mentor", "code_lab", "debug_assistant", "ai_exam",
+                    "ai_tutor", "ai_mentor", "code_lab", "debug_assistant", "practice_session", "ai_exam",
                     "ai_interview", "ai_mock_interview",
                     "module_quiz", "study_materials", "learner_analytics",
                     "team_analytics", "org_hierarchy", "org_user_management", "csv_user_import",
@@ -161,6 +161,9 @@ public class OrganizationService {
         }
         if (request.getPiiPolicy() != null) {
             security.setPiiPolicy(request.getPiiPolicy());
+        }
+        if (request.getProctoring() != null) {
+            security.setProctoring(request.getProctoring());
         }
         org.setSecurity(security);
         org.setUpdatedAt(IndiaTime.now());
@@ -556,6 +559,9 @@ public class OrganizationService {
                         ? org.getSecurity().getAllowedEmailDomains() : List.of())
                 .requireSso(org.getSecurity() != null && org.getSecurity().isRequireSso())
                 .jitProvisioning(org.getSecurity() != null && org.getSecurity().isJitProvisioning())
+                .proctoring(org.getSecurity() != null && org.getSecurity().getProctoring() != null
+                        ? org.getSecurity().getProctoring()
+                        : OrganizationSecurity.ProctoringSettings.builder().build())
                 .createdAt(org.getCreatedAt())
                 .activeUserCount(activeUsers)
                 .maxSeats(orgFeatureService.getMaxSeats(org.getId()))

@@ -1,0 +1,217 @@
+package com.prwatech.skillama.service;
+
+import com.prwatech.skillama.dto.GeneratedPracticeProblemDTO;
+import com.prwatech.skillama.model.Course;
+import com.prwatech.skillama.model.CourseCurriculum;
+import com.prwatech.skillama.model.PracticeProblem;
+import com.prwatech.skillama.model.User;
+import com.prwatech.skillama.repository.CourseCurriculumRepository;
+import com.prwatech.skillama.repository.CourseRepository;
+import com.prwatech.skillama.repository.PracticeProblemRepository;
+import com.prwatech.skillama.repository.SkillamaUserRepository;
+import com.prwatech.skillama.util.IndiaTime;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * AI bank fill for Practice Session. Offline only — reference solution must
+ * compare-pass all tests via Lambda before a problem is published.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class PracticeBankService {
+
+    private static final String[] DIFFICULTIES = {"easy", "medium", "hard"};
+    private static final int MAX_PROBLEMS_PER_TOPIC = 2;
+
+    private final PracticeProblemRepository problemRepository;
+    private final CourseRepository courseRepository;
+    private final CourseCurriculumRepository curriculumRepository;
+    private final SkillamaAiClient skillamaAiClient;
+    private final CompilerSandboxService compilerSandboxService;
+    private final SkillamaUserRepository userRepository;
+
+    private final Set<String> regenerating = ConcurrentHashMap.newKeySet();
+
+    public Map<String, Object> startRegenerate(String courseId, String actorUserId) {
+        if (!StringUtils.hasText(courseId)) {
+            throw new IllegalArgumentException("courseId is required");
+        }
+        if (!regenerating.add(courseId)) {
+            throw new IllegalStateException("A practice bank regenerate is already running for this course.");
+        }
+        CompletableFuture.runAsync(() -> {
+            try {
+                doRegenerate(courseId, actorUserId);
+            } catch (Exception e) {
+                log.error("Practice bank regenerate failed for {}: {}", courseId, e.getMessage(), e);
+            } finally {
+                regenerating.remove(courseId);
+            }
+        });
+        return Map.of("status", "started", "courseId", courseId);
+    }
+
+    private void doRegenerate(String courseId, String actorUserId) {
+        Course course = courseRepository.findById(courseId)
+                .orElseThrow(() -> new IllegalArgumentException("Course not found"));
+        User actor = StringUtils.hasText(actorUserId)
+                ? userRepository.findById(actorUserId).orElse(null) : null;
+        String courseName = course.getName() != null ? course.getName() : "Course";
+        String language = resolveLanguage(course);
+
+        List<String> topics = new ArrayList<>();
+        for (CourseCurriculum mod : curriculumRepository.findByCourseIdOrderByOrderAsc(courseId)) {
+            if (StringUtils.hasText(mod.getModuleName())) {
+                topics.add(mod.getModuleName().trim());
+            }
+        }
+        if (topics.isEmpty()) {
+            topics.add("Basics");
+        }
+
+        int saved = 0;
+        int rejected = 0;
+        for (String topic : topics) {
+            for (int i = 0; i < MAX_PROBLEMS_PER_TOPIC; i++) {
+                String difficulty = DIFFICULTIES[i % DIFFICULTIES.length];
+                try {
+                    GeneratedPracticeProblemDTO draft = skillamaAiClient.generatePracticeProblem(
+                            actor, courseId, courseName, topic, difficulty, language);
+                    if (validateAndSave(courseId, language, draft)) {
+                        saved++;
+                    } else {
+                        rejected++;
+                    }
+                } catch (Exception e) {
+                    rejected++;
+                    log.warn("Practice bank generate failed for course={} topic={}: {}",
+                            courseId, topic, e.getMessage());
+                }
+            }
+        }
+        log.info("Practice bank regenerate finished courseId={} saved={} rejected={}", courseId, saved, rejected);
+    }
+
+    private boolean validateAndSave(String courseId, String language, GeneratedPracticeProblemDTO draft) {
+        if (draft == null || !StringUtils.hasText(draft.getTitle())) {
+            return false;
+        }
+        String ref = draft.getReferenceSolution() != null
+                ? draft.getReferenceSolution().get(language) : null;
+        if (!StringUtils.hasText(ref) && draft.getReferenceSolution() != null) {
+            ref = draft.getReferenceSolution().values().stream().findFirst().orElse(null);
+        }
+        if (!StringUtils.hasText(ref)) {
+            return false;
+        }
+
+        List<Map<String, Object>> cases = new ArrayList<>();
+        appendCases(cases, draft.getVisibleTests());
+        appendCases(cases, draft.getHiddenTests());
+        if (cases.size() < 2) {
+            return false;
+        }
+
+        CompilerCatalog.Profile profile = CompilerCatalog.resolve(language, language);
+        if (profile.kind() == CompilerCatalog.Kind.NONE || profile.lambdaFamily() == null) {
+            return false;
+        }
+        String runtime = profile.select(null) != null ? profile.select(null).id() : null;
+        if (runtime == null) {
+            return false;
+        }
+
+        CompilerSandboxService.JudgeResult judged;
+        try {
+            judged = compilerSandboxService.judge(
+                    profile.lambdaFamily(), runtime, ref, profile.preferPytest(), cases);
+        } catch (Exception e) {
+            log.warn("Practice bank QA judge failed: {}", e.getMessage());
+            return false;
+        }
+        if (judged.getPassed() != judged.getTotal() || judged.getTotal() == 0) {
+            return false;
+        }
+
+        Set<String> tags = new LinkedHashSet<>();
+        if (draft.getTopicTags() != null) {
+            tags.addAll(draft.getTopicTags());
+        }
+
+        PracticeProblem problem = PracticeProblem.builder()
+                .courseId(courseId)
+                .title(draft.getTitle().trim())
+                .difficulty(StringUtils.hasText(draft.getDifficulty())
+                        ? draft.getDifficulty().toLowerCase(Locale.ROOT) : "medium")
+                .topicTags(new ArrayList<>(tags))
+                .languages(draft.getLanguages() != null && !draft.getLanguages().isEmpty()
+                        ? draft.getLanguages() : List.of(language))
+                .publishedLanguages(List.of(language))
+                .statementMd(draft.getStatementMd())
+                .constraints(draft.getConstraints())
+                .ioSpec("stdin_stdout")
+                .timeLimitMs(draft.getTimeLimitMs() != null ? draft.getTimeLimitMs() : 2000)
+                .starterCode(draft.getStarterCode() != null ? draft.getStarterCode() : new HashMap<>())
+                .visibleTests(toModelTests(draft.getVisibleTests()))
+                .hiddenTests(toModelTests(draft.getHiddenTests()))
+                .referenceSolution(draft.getReferenceSolution() != null
+                        ? draft.getReferenceSolution() : new HashMap<>())
+                .editorialMd(draft.getEditorialMd())
+                .generationStatus("published")
+                .provenance("ai_generate_practice_problem")
+                .generatedAt(IndiaTime.now())
+                .build();
+        problemRepository.save(problem);
+        return true;
+    }
+
+    private static void appendCases(List<Map<String, Object>> out, List<GeneratedPracticeProblemDTO.TestCaseDTO> tests) {
+        if (tests == null) return;
+        for (int i = 0; i < tests.size(); i++) {
+            GeneratedPracticeProblemDTO.TestCaseDTO tc = tests.get(i);
+            Map<String, Object> c = new HashMap<>();
+            c.put("name", StringUtils.hasText(tc.getName()) ? tc.getName() : ("case_" + (out.size() + 1)));
+            c.put("input", tc.getInput() != null ? tc.getInput() : "");
+            c.put("expected", tc.getExpected() != null ? tc.getExpected() : "");
+            out.add(c);
+        }
+    }
+
+    private static List<PracticeProblem.TestCase> toModelTests(List<GeneratedPracticeProblemDTO.TestCaseDTO> tests) {
+        List<PracticeProblem.TestCase> out = new ArrayList<>();
+        if (tests == null) return out;
+        for (GeneratedPracticeProblemDTO.TestCaseDTO tc : tests) {
+            out.add(PracticeProblem.TestCase.builder()
+                    .name(tc.getName())
+                    .input(tc.getInput())
+                    .expected(tc.getExpected())
+                    .explanation(tc.getExplanation())
+                    .build());
+        }
+        return out;
+    }
+
+    private String resolveLanguage(Course course) {
+        String lang = course.getCompilerLanguage();
+        if (StringUtils.hasText(lang) && !"auto".equalsIgnoreCase(lang.trim())) {
+            return lang.trim().toLowerCase(Locale.ROOT);
+        }
+        String name = course.getName() != null ? course.getName() : "";
+        CompilerCatalog.Profile profile = CompilerCatalog.resolve(null, name);
+        return profile.languageId() != null ? profile.languageId() : "python";
+    }
+}

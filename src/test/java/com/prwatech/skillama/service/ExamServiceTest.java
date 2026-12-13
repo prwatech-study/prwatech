@@ -83,6 +83,10 @@ class ExamServiceTest {
     @Mock private GlobalCertificationExamService globalCertificationExamService;
     @Mock private CertificationQuestionBankService certificationQuestionBankService;
     @Mock private UserCourseAccessService userCourseAccessService;
+    @Mock private com.prwatech.skillama.repository.AssessmentSnapshotRepository assessmentSnapshotRepository;
+    @Mock private com.prwatech.skillama.service.ProctoringMediaService proctoringMediaService;
+    @Mock private AssessmentIntegrityService assessmentIntegrityService;
+    @Mock private ProctoringPolicyService proctoringPolicyService;
 
     private ExamService service;
 
@@ -94,7 +98,14 @@ class ExamServiceTest {
         service = new ExamService(sessionRepository, attemptRepository, courseRepository,
                 skillamaAiClient, userRepository, moduleQuizService,
                 recommendationLogRepository, curriculumRepository, globalAiExamCourseService,
-                globalCertificationExamService, certificationQuestionBankService, userCourseAccessService);
+                globalCertificationExamService, certificationQuestionBankService, userCourseAccessService,
+                assessmentSnapshotRepository, proctoringMediaService,
+                assessmentIntegrityService, proctoringPolicyService);
+        when(assessmentIntegrityService.evaluateExam(
+                        any(), any(), anyInt(), any(), any(), anyInt()))
+                .thenReturn(new AssessmentIntegrityService.IntegritySignals(List.of(), 0.0, null));
+        when(proctoringPolicyService.accommodationForUser(any()))
+                .thenReturn(com.prwatech.skillama.model.UserProfile.AssessmentAccommodation.builder().build());
 
         when(globalAiExamCourseService.isEnabled(anyString())).thenReturn(true);
         when(globalAiExamCourseService.resolveDisplayName(anyString())).thenReturn("Python");

@@ -1,6 +1,7 @@
 package com.prwatech.skillama.dto;
 
 import com.prwatech.skillama.model.OrganizationBranding;
+import com.prwatech.skillama.model.OrganizationSecurity;
 import com.prwatech.skillama.model.OrganizationStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -29,6 +30,7 @@ public class OrganizationDTO {
     private List<String> allowedEmailDomains;
     private boolean requireSso;
     private boolean jitProvisioning;
+    private OrganizationSecurity.ProctoringSettings proctoring;
     private LocalDateTime createdAt;
     private int activeUserCount;
     private int maxSeats;

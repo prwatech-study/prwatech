@@ -18,6 +18,7 @@ public final class EventFeatureCatalog {
             new Feature("ai_mentor", "AI Mentor", null),
             new Feature("code_lab", "Code Lab", "Code Execution"),
             new Feature("debug_assistant", "Debug Assistant", "Debug"),
+            new Feature("practice_session", "Practice Session", null),
             new Feature("ai_exam", "AI Exams", null),
             new Feature("module_quiz", "Module Quizzes", null),
             new Feature("study_materials", "Study Materials", null),

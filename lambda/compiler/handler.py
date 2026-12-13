@@ -812,6 +812,81 @@ def dispatch(runtime, code, stdin_text, runner, work):
     return {"status": "error", "stdout": "", "stderr": "", "error": f"Unknown runtime '{runtime}'"}
 
 
+def _normalize_output(text):
+    if text is None:
+        return ""
+    # Trailing whitespace per line + trailing newlines — LeetCode-style compare.
+    lines = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lines = [line.rstrip() for line in lines]
+    while lines and lines[-1] == "":
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _verdict_from_result(result, expected):
+    status = (result or {}).get("status") or "error"
+    if status == "error":
+        err = ((result or {}).get("error") or "").lower()
+        if "timeout" in err or "timed out" in err:
+            return "TLE", (result or {}).get("stdout") or "", (result or {}).get("error") or ""
+        if "compil" in err:
+            return "CE", (result or {}).get("stdout") or "", (result or {}).get("error") or ""
+        return "RE", (result or {}).get("stdout") or "", (result or {}).get("error") or ""
+    actual = _normalize_output((result or {}).get("stdout") or "")
+    exp = _normalize_output(expected)
+    if actual == exp:
+        return "AC", actual, ""
+    return "WA", actual, ""
+
+
+def judge_batch(runtime, code, runner, cases):
+    """Run learner code once per test case (stdin→stdout) and compare expected output."""
+    if not isinstance(cases, list) or not cases:
+        return {"status": "error", "error": "cases must be a non-empty list", "passed": 0, "total": 0, "cases": []}
+    results = []
+    passed = 0
+    for i, case in enumerate(cases):
+        if not isinstance(case, dict):
+            results.append({"name": f"case_{i + 1}", "verdict": "RE", "error": "invalid case"})
+            continue
+        name = str(case.get("name") or f"case_{i + 1}")
+        stdin_text = case.get("input")
+        if stdin_text is None:
+            stdin_text = case.get("stdin") or ""
+        if not isinstance(stdin_text, str):
+            stdin_text = str(stdin_text)
+        if stdin_text and not stdin_text.endswith("\n"):
+            stdin_text = stdin_text + "\n"
+        expected = case.get("expected")
+        if expected is None:
+            expected = case.get("output") or ""
+        work = tempfile.mkdtemp(prefix="judge-")
+        try:
+            result = dispatch(runtime, code, stdin_text, runner, work)
+            verdict, actual, err = _verdict_from_result(result, expected)
+            if verdict == "AC":
+                passed += 1
+            entry = {
+                "name": name,
+                "verdict": verdict,
+                "actual": actual,
+                "expected": _normalize_output(expected),
+            }
+            if err:
+                entry["error"] = err
+            results.append(entry)
+        except Exception as exc:
+            results.append({"name": name, "verdict": "RE", "error": str(exc)})
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return {
+        "status": "ok",
+        "passed": passed,
+        "total": len(results),
+        "cases": results,
+    }
+
+
 def handler(event, context):
     event = event or {}
     runtime = str(event.get("runtime") or "").strip()
@@ -820,14 +895,17 @@ def handler(event, context):
         return {"status": "error", "stdout": "", "stderr": "", "error": "code is required"}
     if len(code.encode("utf-8")) > MAX_CODE_BYTES:
         return {"status": "error", "stdout": "", "stderr": "", "error": "code is too large"}
+    if runtime not in allowed_runtimes():
+        return {"status": "error", "stdout": "", "stderr": "", "error": f"runtime '{runtime}' is not available"}
+    runner = str(event.get("runner") or "script")
+    mode = str(event.get("mode") or "run").strip().lower()
+    if mode == "judge":
+        return judge_batch(runtime, code, runner, event.get("cases") or [])
     stdin_text = event.get("stdin") or ""
     if not isinstance(stdin_text, str):
         stdin_text = str(stdin_text)
     if len(stdin_text.encode("utf-8")) > MAX_STDIN_BYTES:
         return {"status": "error", "stdout": "", "stderr": "", "error": "stdin is too large"}
-    if runtime not in allowed_runtimes():
-        return {"status": "error", "stdout": "", "stderr": "", "error": f"runtime '{runtime}' is not available"}
-    runner = str(event.get("runner") or "script")
     work = tempfile.mkdtemp(prefix="compile-")
     try:
         return dispatch(runtime, code, stdin_text, runner, work)

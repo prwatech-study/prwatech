@@ -2,6 +2,7 @@ package com.prwatech.skillama.service;
 
 import com.prwatech.skillama.dto.AdminExamAttemptDTO;
 import com.prwatech.skillama.dto.AdminExamRecommendationDTO;
+import com.prwatech.skillama.dto.AppendExamViolationRequestDTO;
 import com.prwatech.skillama.dto.ExamAnswerResultDTO;
 import com.prwatech.skillama.dto.ExamAttemptResultDTO;
 import com.prwatech.skillama.dto.ExamAttemptSummaryDTO;
@@ -26,6 +27,7 @@ import com.prwatech.skillama.dto.RetakeOptionsDTO;
 import com.prwatech.skillama.model.CertificationExamMeta;
 import com.prwatech.skillama.model.Course;
 import com.prwatech.skillama.model.CourseCurriculum;
+import com.prwatech.skillama.model.AssessmentSnapshot;
 import com.prwatech.skillama.model.ExamAttempt;
 import com.prwatech.skillama.model.ExamDifficulty;
 import com.prwatech.skillama.model.ExamQuestionType;
@@ -34,6 +36,7 @@ import com.prwatech.skillama.model.ExamSession;
 import com.prwatech.skillama.model.ExamType;
 import com.prwatech.skillama.model.GlobalCertificationExam;
 import com.prwatech.skillama.model.User;
+import com.prwatech.skillama.repository.AssessmentSnapshotRepository;
 import com.prwatech.skillama.repository.CourseCurriculumRepository;
 import com.prwatech.skillama.repository.CourseRepository;
 import com.prwatech.skillama.repository.ExamAttemptRepository;
@@ -95,6 +98,10 @@ public class ExamService {
     private final GlobalCertificationExamService globalCertificationExamService;
     private final CertificationQuestionBankService certificationQuestionBankService;
     private final UserCourseAccessService userCourseAccessService;
+    private final AssessmentSnapshotRepository assessmentSnapshotRepository;
+    private final ProctoringMediaService proctoringMediaService;
+    private final AssessmentIntegrityService assessmentIntegrityService;
+    private final ProctoringPolicyService proctoringPolicyService;
 
     /**
      * Starts a global certification practice exam by assembling a paper from the
@@ -117,7 +124,8 @@ public class ExamService {
             examMeta = cert.getParsedMeta();
         }
         int numQuestions = globalCertificationExamService.targetQuestionCount(examMeta);
-        int timeLimitSeconds = globalCertificationExamService.timeLimitSeconds(examMeta);
+        int timeLimitSeconds = globalCertificationExamService.timeLimitSeconds(examMeta)
+                + accommodationExtraMinutes(userId) * 60;
         List<com.prwatech.skillama.dto.ModuleQuizQuestionDTO> paper =
                 certificationQuestionBankService.assemblePaper(cert, numQuestions);
         if (paper == null || paper.isEmpty()) {
@@ -130,6 +138,11 @@ public class ExamService {
         List<ExamSession.ExamQuestion> questions = paper.stream()
                 .map(this::toSessionQuestion)
                 .collect(Collectors.toList());
+        for (ExamSession.ExamQuestion q : questions) {
+            if (q.getOptions() != null) {
+                AssessmentIntegrityService.shuffleInPlace(q.getOptions());
+            }
+        }
 
         ExamSession session = ExamSession.builder()
                 .examSessionId(examSessionId)
@@ -180,7 +193,8 @@ public class ExamService {
                 : new ArrayList<>();
 
         int numQuestions = QUESTIONS_BY_DIFFICULTY.getOrDefault(request.getDifficulty(), MIN_QUESTIONS);
-        int timeLimitSeconds = numQuestions * SECONDS_PER_QUESTION;
+        int timeLimitSeconds = numQuestions * SECONDS_PER_QUESTION
+                + accommodationExtraMinutes(userId) * 60;
 
         GeneratedQuizDTO generated = skillamaAiClient.generateQuizQuestions(
                 user, "generate_exam", request.getCourseId(),
@@ -196,6 +210,11 @@ public class ExamService {
         List<ExamSession.ExamQuestion> questions = generated.getQuestions().stream()
                 .map(this::toSessionQuestion)
                 .collect(Collectors.toList());
+        for (ExamSession.ExamQuestion q : questions) {
+            if (q.getOptions() != null) {
+                AssessmentIntegrityService.shuffleInPlace(q.getOptions());
+            }
+        }
 
         ExamSession session = ExamSession.builder()
                 .examSessionId(examSessionId)
@@ -239,6 +258,10 @@ public class ExamService {
      * begin — re-clicking can never reset the timer.
      */
     public StartExamResponseDTO beginAttempt(String userId, String examSessionId) {
+        return beginAttempt(userId, examSessionId, null);
+    }
+
+    public StartExamResponseDTO beginAttempt(String userId, String examSessionId, String clientInstanceId) {
         if (!StringUtils.hasText(examSessionId)) {
             throw new IllegalArgumentException("examSessionId is required");
         }
@@ -251,8 +274,22 @@ public class ExamService {
         if (session.getExpiresAt() != null && session.getExpiresAt().isBefore(now)) {
             throw new IllegalArgumentException("Exam session has expired");
         }
+        boolean dirty = false;
+        if (StringUtils.hasText(clientInstanceId)) {
+            String incoming = clientInstanceId.trim();
+            if (session.getClientInstanceId() == null) {
+                session.setClientInstanceId(incoming);
+                dirty = true;
+            } else if (!session.getClientInstanceId().equals(incoming)) {
+                throw new IllegalStateException(
+                        "This exam is already in progress on another device or tab. Return to that session.");
+            }
+        }
         if (session.getBeganAt() == null) {
             session.setBeganAt(now);
+            dirty = true;
+        }
+        if (dirty) {
             sessionRepository.save(session);
         }
         int timeLimit = session.getTimeLimitSeconds() != null ? session.getTimeLimitSeconds() : 0;
@@ -390,6 +427,27 @@ public class ExamService {
                     .build();
         }
 
+        Integer mergedViolations = mergeViolationCount(session, request.getViolationCount());
+        Map<String, List<String>> selectedByQ = new HashMap<>();
+        for (ExamAttempt.AnswerRecord ar : answerRecords) {
+            if (ar.getQuestionId() == null) {
+                continue;
+            }
+            List<String> keys = ar.getSelectedKeys() != null && !ar.getSelectedKeys().isEmpty()
+                    ? ar.getSelectedKeys()
+                    : (StringUtils.hasText(ar.getSelectedKey())
+                            ? List.of(ar.getSelectedKey().split(","))
+                            : List.of());
+            selectedByQ.put(String.valueOf(ar.getQuestionId()), keys);
+        }
+        AssessmentIntegrityService.IntegritySignals integrity = assessmentIntegrityService.evaluateExam(
+                userId,
+                session.getCourseId(),
+                maxScore,
+                timeSpentSeconds,
+                selectedByQ,
+                mergedViolations != null ? mergedViolations : 0);
+
         ExamAttempt attempt = ExamAttempt.builder()
                 .userId(userId)
                 .courseId(session.getCourseId())
@@ -412,9 +470,17 @@ public class ExamService {
                 .submittedAt(submittedAt)
                 .overallFeedback(feedback.getOverallFeedback())
                 .recommendationText(feedback.getRecommendationText())
-                .violationCount(request.getViolationCount() == null
-                        ? null
-                        : Math.max(0, Math.min(999, request.getViolationCount())))
+                .violationCount(mergedViolations)
+                .violations(session.getViolations() != null
+                        ? new ArrayList<>(session.getViolations())
+                        : new ArrayList<>())
+                .riskScore(integrity.riskScore())
+                .riskFlags(new ArrayList<>(integrity.flags()))
+                .consentAt(session.getConsentAt())
+                .clientInstanceId(session.getClientInstanceId())
+                .videoObjectKeys(session.getVideoObjectKeys() != null
+                        ? new ArrayList<>(session.getVideoObjectKeys())
+                        : new ArrayList<>())
                 .build();
 
         attempt = attemptRepository.save(attempt);
@@ -872,6 +938,9 @@ public class ExamService {
                             .passed(a.getPercentage() != null && a.getPercentage() >= ModuleQuizService.PASSING_PERCENTAGE)
                             .overallFeedback(a.getOverallFeedback())
                             .recommendationText(a.getRecommendationText())
+                            .violationCount(a.getViolationCount())
+                            .riskScore(a.getRiskScore())
+                            .riskFlags(a.getRiskFlags())
                             .build();
                 })
                 .collect(Collectors.toList());
@@ -886,6 +955,60 @@ public class ExamService {
         }
         int to = Math.min(from + limit, total);
         return new PageImpl<>(rows.subList(from, to), PageRequest.of(pageNum, limit), total);
+    }
+
+    /** Admin review: attempt + violation timeline + signed still URLs. */
+    public AdminExamAttemptDTO getAdminAttemptDetail(String attemptId) {
+        ExamAttempt a = attemptRepository.findById(attemptId)
+                .orElseThrow(() -> new IllegalArgumentException("Attempt not found"));
+        User user = a.getUserId() != null ? userRepository.findById(a.getUserId()).orElse(null) : null;
+        String courseName = a.getCourseId() != null
+                ? globalAiExamCourseService.resolveDisplayName(a.getCourseId()) : null;
+        List<AdminExamAttemptDTO.SnapshotLink> snaps = new ArrayList<>();
+        String sessionKey = a.getExamSessionId() != null ? a.getExamSessionId() : a.getId();
+        for (AssessmentSnapshot snap : assessmentSnapshotRepository.findByAttemptTypeAndAttemptId("exam", sessionKey)) {
+            snaps.add(AdminExamAttemptDTO.SnapshotLink.builder()
+                    .snapshotId(snap.getId())
+                    .url(proctoringMediaService.signedGetUrl(snap.getObjectKey(), java.time.Duration.ofMinutes(20)))
+                    .capturedAt(snap.getCapturedAt())
+                    .build());
+        }
+        if (a.getId() != null && !a.getId().equals(sessionKey)) {
+            for (AssessmentSnapshot snap : assessmentSnapshotRepository.findByAttemptTypeAndAttemptId("exam", a.getId())) {
+                snaps.add(AdminExamAttemptDTO.SnapshotLink.builder()
+                        .snapshotId(snap.getId())
+                        .url(proctoringMediaService.signedGetUrl(snap.getObjectKey(), java.time.Duration.ofMinutes(20)))
+                        .capturedAt(snap.getCapturedAt())
+                        .build());
+            }
+        }
+        return AdminExamAttemptDTO.builder()
+                .attemptId(a.getId())
+                .userId(a.getUserId())
+                .userName(user != null ? user.getName() : null)
+                .userEmail(user != null ? user.getEmail() : null)
+                .courseId(a.getCourseId())
+                .courseName(courseName)
+                .moduleId(a.getModuleId())
+                .topic(a.getTopic())
+                .difficulty(a.getDifficulty())
+                .examType(a.getExamType())
+                .score(a.getScore())
+                .maxScore(a.getMaxScore())
+                .percentage(a.getPercentage())
+                .timeSpentSeconds(a.getTimeSpentSeconds())
+                .overTimeLimit(a.getOverTimeLimit())
+                .submittedAt(a.getSubmittedAt())
+                .passed(a.getPercentage() != null && a.getPercentage() >= ModuleQuizService.PASSING_PERCENTAGE)
+                .overallFeedback(a.getOverallFeedback())
+                .recommendationText(a.getRecommendationText())
+                .violationCount(a.getViolationCount())
+                .riskScore(a.getRiskScore())
+                .riskFlags(a.getRiskFlags())
+                .violations(a.getViolations())
+                .snapshots(snaps)
+                .consentAt(a.getConsentAt())
+                .build();
     }
 
     /** Admin monitor: paginated "AI Recommended Test" suggestions across all learners. */
@@ -1129,5 +1252,91 @@ public class ExamService {
                 .overTimeLimit(attempt.getOverTimeLimit())
                 .submittedAt(attempt.getSubmittedAt())
                 .build();
+    }
+
+    /**
+     * Append a proctoring violation to the live session. Count at submit is
+     * max(client-reported, server event list size).
+     */
+    public int appendViolation(String userId, AppendExamViolationRequestDTO request) {
+        if (request == null || !StringUtils.hasText(request.getExamSessionId())) {
+            throw new IllegalArgumentException("examSessionId is required");
+        }
+        if (!StringUtils.hasText(request.getType())) {
+            throw new IllegalArgumentException("type is required");
+        }
+        ExamSession session = sessionRepository.findByExamSessionId(request.getExamSessionId())
+                .orElseThrow(() -> new IllegalArgumentException("Exam session not found"));
+        if (!userId.equals(session.getUserId())) {
+            throw new IllegalArgumentException("Exam session does not belong to this user");
+        }
+        if (session.getViolations() == null) {
+            session.setViolations(new ArrayList<>());
+        }
+        session.getViolations().add(ExamAttempt.ViolationEvent.builder()
+                .type(request.getType().trim())
+                .at(IndiaTime.now())
+                .meta(request.getMeta())
+                .build());
+        sessionRepository.save(session);
+        return session.getViolations().size();
+    }
+
+    public void recordConsent(String userId, String examSessionId) {
+        if (!StringUtils.hasText(examSessionId)) {
+            throw new IllegalArgumentException("examSessionId is required");
+        }
+        ExamSession session = sessionRepository.findByExamSessionId(examSessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Exam session not found"));
+        if (!userId.equals(session.getUserId())) {
+            throw new IllegalArgumentException("Exam session does not belong to this user");
+        }
+        if (session.getConsentAt() == null) {
+            session.setConsentAt(IndiaTime.now());
+            sessionRepository.save(session);
+        }
+    }
+
+    public void assertSessionOwnedBy(String userId, String examSessionId) {
+        if (!StringUtils.hasText(examSessionId)) {
+            throw new IllegalArgumentException("examSessionId is required");
+        }
+        ExamSession session = sessionRepository.findByExamSessionId(examSessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Exam session not found"));
+        if (!userId.equals(session.getUserId())) {
+            throw new IllegalArgumentException("Exam session does not belong to this user");
+        }
+    }
+
+    private int accommodationExtraMinutes(String userId) {
+        try {
+            Integer extra = proctoringPolicyService.accommodationForUser(userId).getExtraTimeMinutes();
+            return extra != null && extra > 0 ? Math.min(extra, 180) : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Persist a short video chunk for a live exam session (org videoCapture). */
+    public String appendVideoChunk(String userId, String examSessionId, byte[] chunk, String contentType) {
+        assertSessionOwnedBy(userId, examSessionId);
+        ExamSession session = sessionRepository.findByExamSessionId(examSessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Exam session not found"));
+        String key = proctoringMediaService.putVideoChunk("exam", examSessionId, chunk, contentType);
+        if (session.getVideoObjectKeys() == null) {
+            session.setVideoObjectKeys(new ArrayList<>());
+        }
+        session.getVideoObjectKeys().add(key);
+        sessionRepository.save(session);
+        return key;
+    }
+
+    private static Integer mergeViolationCount(ExamSession session, Integer clientCount) {
+        int server = session.getViolations() == null ? 0 : session.getViolations().size();
+        if (clientCount == null && server == 0) {
+            return null; // legacy clients that never reported violations
+        }
+        int client = clientCount == null ? 0 : Math.max(0, Math.min(999, clientCount));
+        return Math.max(server, client);
     }
 }

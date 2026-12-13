@@ -81,4 +81,92 @@ public class CompilerSandboxService {
                 .figures(List.of())
                 .build();
     }
+
+    /**
+     * Batch judge: one Lambda invoke with {@code mode=judge} and a list of
+     * {@code {name, input, expected}} cases. Compares stdout only — never AI.
+     */
+    public JudgeResult judge(
+            String lambdaFamily,
+            String runtime,
+            String code,
+            boolean preferPytest,
+            List<Map<String, Object>> cases) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("mode", "judge");
+        payload.put("runtime", runtime);
+        payload.put("code", code);
+        payload.put("runner", preferPytest ? "auto" : "script");
+        payload.put("cases", cases != null ? cases : List.of());
+
+        String payloadJson;
+        try {
+            payloadJson = objectMapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to build judge invoke payload", e);
+        }
+
+        InvokeResponse response;
+        try {
+            response = lambdaClient.invoke(InvokeRequest.builder()
+                    .functionName(functionPrefix + lambdaFamily)
+                    .payload(SdkBytes.fromUtf8String(payloadJson))
+                    .build());
+        } catch (Exception e) {
+            throw new IllegalStateException("Judge execution unavailable: " + e.getMessage(), e);
+        }
+
+        String responseBody = response.payload().asUtf8String();
+        if (response.functionError() != null) {
+            throw new IllegalStateException("Judge execution failed: " + responseBody);
+        }
+
+        JsonNode json;
+        try {
+            json = objectMapper.readTree(responseBody);
+        } catch (Exception e) {
+            throw new IllegalStateException("Judge returned an unreadable response: " + responseBody, e);
+        }
+
+        List<JudgeCaseResult> caseResults = new java.util.ArrayList<>();
+        JsonNode casesNode = json.path("cases");
+        if (casesNode.isArray()) {
+            for (JsonNode c : casesNode) {
+                caseResults.add(JudgeCaseResult.builder()
+                        .name(c.path("name").asText(null))
+                        .verdict(c.path("verdict").asText(null))
+                        .actual(c.path("actual").asText(null))
+                        .expected(c.path("expected").asText(null))
+                        .error(c.path("error").asText(null))
+                        .build());
+            }
+        }
+        return JudgeResult.builder()
+                .status(json.path("status").asText(null))
+                .error(json.path("error").asText(null))
+                .passed(json.path("passed").asInt(0))
+                .total(json.path("total").asInt(caseResults.size()))
+                .cases(caseResults)
+                .build();
+    }
+
+    @lombok.Builder
+    @lombok.Getter
+    public static class JudgeResult {
+        private String status;
+        private String error;
+        private int passed;
+        private int total;
+        private List<JudgeCaseResult> cases;
+    }
+
+    @lombok.Builder
+    @lombok.Getter
+    public static class JudgeCaseResult {
+        private String name;
+        private String verdict;
+        private String actual;
+        private String expected;
+        private String error;
+    }
 }

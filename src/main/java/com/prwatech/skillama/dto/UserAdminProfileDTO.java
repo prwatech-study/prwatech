@@ -53,6 +53,18 @@ public class UserAdminProfileDTO {
     @Builder.Default
     private List<PassedModuleQuizSummaryDTO> passedModuleQuizzes = new ArrayList<>();
 
+    private AssessmentAccommodationDTO assessmentAccommodation;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AssessmentAccommodationDTO {
+        private boolean waiveWebcam;
+        private Integer extraTimeMinutes;
+        private Integer maxFocusViolations;
+    }
+
     @Data
     @Builder
     @NoArgsConstructor

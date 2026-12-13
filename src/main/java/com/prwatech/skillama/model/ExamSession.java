@@ -74,6 +74,17 @@ public class ExamSession {
     private Integer timeLimitSeconds;
     private LocalDateTime expiresAt;
 
+    /** Proctoring events appended while the attempt is live (merged into ExamAttempt on submit). */
+    @Builder.Default
+    private List<ExamAttempt.ViolationEvent> violations = new ArrayList<>();
+
+    private LocalDateTime consentAt;
+    private String clientInstanceId;
+
+    /** Short video segment object keys uploaded while the attempt is live. */
+    @Builder.Default
+    private List<String> videoObjectKeys = new ArrayList<>();
+
     @Getter
     @Setter
     @Builder

@@ -36,6 +36,7 @@ public class PlatformFeatureRolloutService {
     public static final String AI_INTERVIEW = "ai_interview";
     public static final String AI_MOCK_INTERVIEW = "ai_mock_interview";
     public static final String LEARNER_ANALYTICS = "learner_analytics";
+    public static final String PRACTICE_SESSION = "practice_session";
 
     private static final Set<String> LEARNER_CATALOG_CODES = Set.of(
             AI_TUTOR,
@@ -46,7 +47,8 @@ public class PlatformFeatureRolloutService {
             GLOBAL_CERTIFICATION,
             AI_INTERVIEW,
             AI_MOCK_INTERVIEW,
-            LEARNER_ANALYTICS);
+            LEARNER_ANALYTICS,
+            PRACTICE_SESSION);
 
     /** Interview tools stay UPCOMING until Owner activates LIVE after team testing. */
     private static final Set<String> INITIAL_UPCOMING = Set.of(

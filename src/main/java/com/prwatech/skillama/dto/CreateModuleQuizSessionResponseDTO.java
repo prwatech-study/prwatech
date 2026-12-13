@@ -19,4 +19,6 @@ public class CreateModuleQuizSessionResponseDTO {
     private List<ModuleQuizQuestionDTO> questions;
     private Integer totalQuestions;
     private Integer timeLimitSeconds;
+    /** ISO-8601 wall clock start — client countdown is cosmetic; server startedAt is authoritative. */
+    private String startedAt;
 }

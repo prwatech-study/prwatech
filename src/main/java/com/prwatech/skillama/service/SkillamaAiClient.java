@@ -12,7 +12,9 @@ import com.prwatech.skillama.dto.GeneratedCodeAssistDTO;
 import com.prwatech.skillama.dto.GeneratedImageDTO;
 import com.prwatech.skillama.dto.GeneratedLectureDTO;
 import com.prwatech.skillama.dto.GeneratedPracticeCodeDTO;
+import com.prwatech.skillama.dto.GeneratedPracticeProblemDTO;
 import com.prwatech.skillama.dto.GeneratedPracticalCodeDTO;
+import com.prwatech.skillama.dto.PracticeHintDTO;
 import com.prwatech.skillama.dto.LectureStartInstructionResponseDTO;
 import com.prwatech.skillama.dto.TextToAudioResponseDTO;
 import com.prwatech.skillama.dto.TranscribedAudioDTO;
@@ -1783,6 +1785,112 @@ public class SkillamaAiClient {
             return objectMapper.convertValue(data, Map.class);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to parse knowledge base sync response", e);
+        }
+    }
+
+    /**
+     * Offline bank fill: author one coding practice problem.
+     * Caller must validate the reference solution via Lambda compare before publishing.
+     *
+     * <p><b>ai-tutor — POST /generate_practice_problem</b>
+     */
+    public GeneratedPracticeProblemDTO generatePracticeProblem(
+            User user, String courseId, String course, String topic, String difficulty, String language) {
+        return meteredCall(user, "generate_practice_problem", courseId,
+                () -> generatePracticeProblemRaw(course, topic, difficulty, language));
+    }
+
+    private GeneratedPracticeProblemDTO generatePracticeProblemRaw(
+            String course, String topic, String difficulty, String language) {
+        String url = resolveBaseUrl() + "/generate_practice_problem";
+        Map<String, Object> body = new HashMap<>();
+        body.put("course", course != null ? course : "");
+        body.put("topic", topic != null ? topic : "arrays");
+        body.put("difficulty", difficulty != null ? difficulty : "medium");
+        body.put("language", language != null ? language : "python");
+
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.postForEntity(url, new HttpEntity<>(body, buildHeaders()), String.class);
+        } catch (org.springframework.web.client.RestClientException e) {
+            throw new IllegalStateException(
+                    isTimeout(e)
+                            ? "Practice problem generation is taking longer than expected. Try again shortly."
+                            : "Could not generate a practice problem right now.",
+                    e);
+        }
+        if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+            throw new IllegalStateException("Could not generate a practice problem right now.");
+        }
+        try {
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode data = root.has("data") ? root.path("data") : root;
+            if (data.hasNonNull("error")) {
+                throw new IllegalStateException("AI practice bank error: " + data.path("error").asText());
+            }
+            GeneratedPracticeProblemDTO dto = objectMapper.treeToValue(data, GeneratedPracticeProblemDTO.class);
+            JsonNode usage = data.path("usage");
+            if (dto.getModelId() == null) {
+                dto.setModelId(data.path("model_id").asText(null));
+            }
+            dto.setInputTokens(usage.path("inputTokens").asInt(0));
+            dto.setOutputTokens(usage.path("outputTokens").asInt(0));
+            dto.setTotalTokens(usage.path("totalTokens").asInt(0));
+            return dto;
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to parse practice problem response", e);
+        }
+    }
+
+    /**
+     * Online progressive hint for a practice problem. Never receives hidden expected outputs.
+     *
+     * <p><b>ai-tutor — POST /practice_hint</b>
+     */
+    public PracticeHintDTO practiceHint(
+            User user, String courseId, String course, String statementMd, String failingVisible, int hintIndex) {
+        return meteredCall(user, "practice_hint", courseId,
+                () -> practiceHintRaw(course, statementMd, failingVisible, hintIndex));
+    }
+
+    private PracticeHintDTO practiceHintRaw(
+            String course, String statementMd, String failingVisible, int hintIndex) {
+        String url = resolveBaseUrl() + "/practice_hint";
+        Map<String, Object> body = new HashMap<>();
+        body.put("course", course != null ? course : "");
+        body.put("statementMd", statementMd != null ? statementMd : "");
+        body.put("failingVisible", failingVisible != null ? failingVisible : "");
+        body.put("hintIndex", Math.max(1, Math.min(3, hintIndex)));
+
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.postForEntity(url, new HttpEntity<>(body, buildHeaders()), String.class);
+        } catch (org.springframework.web.client.RestClientException e) {
+            throw new IllegalStateException("Could not generate a hint right now.", e);
+        }
+        if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
+            throw new IllegalStateException("Could not generate a hint right now.");
+        }
+        try {
+            JsonNode root = objectMapper.readTree(response.getBody());
+            JsonNode data = root.has("data") ? root.path("data") : root;
+            if (data.hasNonNull("error")) {
+                throw new IllegalStateException("AI hint error: " + data.path("error").asText());
+            }
+            JsonNode usage = data.path("usage");
+            return PracticeHintDTO.builder()
+                    .hint(data.path("hint").asText(""))
+                    .modelId(data.path("model_id").asText(null))
+                    .inputTokens(usage.path("inputTokens").asInt(0))
+                    .outputTokens(usage.path("outputTokens").asInt(0))
+                    .totalTokens(usage.path("totalTokens").asInt(0))
+                    .build();
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to parse practice hint response", e);
         }
     }
 

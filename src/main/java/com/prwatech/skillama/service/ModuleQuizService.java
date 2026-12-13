@@ -50,6 +50,8 @@ public class ModuleQuizService {
     private final SkillamaAiClient skillamaAiClient;
     private final SkillamaUserRepository userRepository;
     private final UserCourseService userCourseService;
+    private final AssessmentIntegrityService assessmentIntegrityService;
+    private final ProctoringPolicyService proctoringPolicyService;
 
     /**
      * Generates questions server-side (the client never supplies questions or an answer
@@ -97,6 +99,13 @@ public class ModuleQuizService {
         List<ModuleQuizSession.QuizQuestion> questions = generated.getQuestions().stream()
                 .map(this::toSessionQuestion)
                 .collect(Collectors.toList());
+        for (ModuleQuizSession.QuizQuestion q : questions) {
+            if (q.getOptions() != null) {
+                AssessmentIntegrityService.shuffleInPlace(q.getOptions());
+            }
+        }
+
+        int timeLimitSeconds = TIME_LIMIT_SECONDS + accommodationExtraMinutes(userId) * 60;
 
         ModuleQuizSession session = ModuleQuizSession.builder()
                 .quizSessionId(quizSessionId)
@@ -110,8 +119,10 @@ public class ModuleQuizService {
                 .questions(questions)
                 .createdAt(now)
                 .startedAt(now)
-                .timeLimitSeconds(TIME_LIMIT_SECONDS)
+                .timeLimitSeconds(timeLimitSeconds)
                 .expiresAt(now.plusHours(SESSION_EXPIRY_HOURS))
+                .clientInstanceId(StringUtils.hasText(request.getClientInstanceId())
+                        ? request.getClientInstanceId().trim() : null)
                 .build();
 
         sessionRepository.save(session);
@@ -125,8 +136,48 @@ public class ModuleQuizService {
                 .quizTitle(session.getQuizTitle())
                 .questions(clientQuestions)
                 .totalQuestions(clientQuestions.size())
-                .timeLimitSeconds(TIME_LIMIT_SECONDS)
+                .timeLimitSeconds(timeLimitSeconds)
+                .startedAt(now.toString())
                 .build();
+    }
+
+    /**
+     * Append a proctoring violation to the live quiz session. Submit merges
+     * max(client-reported count, server event list size).
+     */
+    public int appendViolation(String profilingSessionId, String userId, String quizSessionId, String type, String meta) {
+        if (!StringUtils.hasText(quizSessionId)) {
+            throw new IllegalArgumentException("sessionId is required");
+        }
+        if (!StringUtils.hasText(type)) {
+            throw new IllegalArgumentException("type is required");
+        }
+        ModuleQuizSession session = sessionRepository.findByQuizSessionId(quizSessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Quiz session not found"));
+        assertSessionOwnership(session, profilingSessionId, userId);
+        if (session.getViolations() == null) {
+            session.setViolations(new ArrayList<>());
+        }
+        session.getViolations().add(ModuleQuizAttempt.ViolationEvent.builder()
+                .type(type.trim())
+                .at(IndiaTime.now())
+                .meta(meta)
+                .build());
+        sessionRepository.save(session);
+        return session.getViolations().size();
+    }
+
+    public void recordConsent(String profilingSessionId, String userId, String quizSessionId) {
+        if (!StringUtils.hasText(quizSessionId)) {
+            throw new IllegalArgumentException("sessionId is required");
+        }
+        ModuleQuizSession session = sessionRepository.findByQuizSessionId(quizSessionId)
+                .orElseThrow(() -> new IllegalArgumentException("Quiz session not found"));
+        assertSessionOwnership(session, profilingSessionId, userId);
+        if (session.getConsentAt() == null) {
+            session.setConsentAt(IndiaTime.now());
+            sessionRepository.save(session);
+        }
     }
 
     public ModuleQuizAttemptResultDTO submitAttempt(
@@ -190,6 +241,22 @@ public class ModuleQuizService {
         Boolean overTimeLimit = session.getTimeLimitSeconds() != null && timeSpentSeconds != null
                 && timeSpentSeconds > session.getTimeLimitSeconds();
 
+        Integer violationCount = mergeViolationCount(session, request.getViolationCount());
+        if (StringUtils.hasText(request.getClientInstanceId())) {
+            String incoming = request.getClientInstanceId().trim();
+            if (session.getClientInstanceId() == null) {
+                session.setClientInstanceId(incoming);
+                sessionRepository.save(session);
+            } else if (!session.getClientInstanceId().equals(incoming)) {
+                throw new IllegalStateException(
+                        "This quiz is already in progress on another device or tab. Return to that session.");
+            }
+        }
+
+        int viol = violationCount != null ? violationCount : 0;
+        AssessmentIntegrityService.IntegritySignals integrity =
+                assessmentIntegrityService.evaluateModuleQuiz(maxScore, timeSpentSeconds, viol);
+
         ModuleQuizAttempt attempt = ModuleQuizAttempt.builder()
                 .userId(userId)
                 .guestSessionId(userId == null ? profilingSessionId : null)
@@ -205,6 +272,14 @@ public class ModuleQuizService {
                 .timeSpentSeconds(timeSpentSeconds)
                 .overTimeLimit(overTimeLimit)
                 .submittedAt(submittedAt)
+                .violationCount(violationCount)
+                .violations(session.getViolations() != null
+                        ? new ArrayList<>(session.getViolations()) : new ArrayList<>())
+                .riskScore(integrity.riskScore())
+                .riskFlags(new ArrayList<>(integrity.flags()))
+                .clientInstanceId(session.getClientInstanceId() != null
+                        ? session.getClientInstanceId() : request.getClientInstanceId())
+                .consentAt(session.getConsentAt())
                 .build();
 
         attempt = attemptRepository.save(attempt);
@@ -345,6 +420,8 @@ public class ModuleQuizService {
                             .passed(a.getPassed())
                             .timeSpentSeconds(a.getTimeSpentSeconds())
                             .overTimeLimit(a.getOverTimeLimit())
+                            .violationCount(a.getViolationCount())
+                            .riskScore(a.getRiskScore())
                             .submittedAt(a.getSubmittedAt())
                             .build();
                 })
@@ -660,6 +737,27 @@ public class ModuleQuizService {
         if (!StringUtils.hasText(request.getModuleName())) {
             throw new IllegalArgumentException("moduleName is required");
         }
+    }
+
+    private int accommodationExtraMinutes(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return 0;
+        }
+        try {
+            Integer extra = proctoringPolicyService.accommodationForUser(userId).getExtraTimeMinutes();
+            return extra != null && extra > 0 ? Math.min(extra, 180) : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static Integer mergeViolationCount(ModuleQuizSession session, Integer clientCount) {
+        int server = session.getViolations() == null ? 0 : session.getViolations().size();
+        if (clientCount == null && server == 0) {
+            return null;
+        }
+        int client = clientCount == null ? 0 : Math.max(0, Math.min(999, clientCount));
+        return Math.max(server, client);
     }
 
     private ModuleQuizSession.QuizQuestion toSessionQuestion(ModuleQuizQuestionDTO dto) {

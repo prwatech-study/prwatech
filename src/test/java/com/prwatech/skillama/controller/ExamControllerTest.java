@@ -55,6 +55,7 @@ class ExamControllerTest {
     @Mock private CertificationQuestionBankService certificationQuestionBankService;
     @Mock private AdminPermissionService adminPermissionService;
     @Mock private PlatformFeatureRolloutService platformFeatureRolloutService;
+    @Mock private com.prwatech.skillama.service.ProctoringMediaService proctoringMediaService;
 
     private static final String TOKEN = "Bearer valid.jwt.token";
 
@@ -67,7 +68,8 @@ class ExamControllerTest {
                 globalCertificationExamService,
                 certificationQuestionBankService,
                 adminPermissionService,
-                platformFeatureRolloutService);
+                platformFeatureRolloutService,
+                proctoringMediaService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new SkillamaExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter())

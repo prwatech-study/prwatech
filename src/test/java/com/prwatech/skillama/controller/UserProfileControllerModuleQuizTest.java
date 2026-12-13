@@ -57,6 +57,7 @@ class UserProfileControllerModuleQuizTest {
     @Mock private LmsThemeService lmsThemeService;
     @Mock private ProgressReconciliationService progressReconciliationService;
     @Mock private ModuleQuizService moduleQuizService;
+    @Mock private com.prwatech.skillama.service.ProctoringPolicyService proctoringPolicyService;
     @Mock private JwtUtils jwtUtils;
     @Mock private SkillamaAuthSupport skillamaAuthSupport;
     @Mock private AiUsageService aiUsageService;
@@ -70,7 +71,7 @@ class UserProfileControllerModuleQuizTest {
         UserProfileController controller = new UserProfileController(
                 userProfileService, userService, freemiumService, referralShareService,
                 courseShareService, upgradeRequestService, lmsThemeService, progressReconciliationService,
-                moduleQuizService, jwtUtils, skillamaAuthSupport, aiUsageService, skillamaCertificateService,
+                moduleQuizService, proctoringPolicyService, jwtUtils, skillamaAuthSupport, aiUsageService, skillamaCertificateService,
                 learnerEngagementService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter())

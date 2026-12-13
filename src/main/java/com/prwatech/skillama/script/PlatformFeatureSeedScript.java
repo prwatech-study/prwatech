@@ -92,6 +92,13 @@ public class PlatformFeatureSeedScript implements CommandLineRunner {
                         40,
                         null,
                         agedLiveAt),
+                learnerLive(
+                        "practice_session",
+                        "Practice Session",
+                        PlatformFeature.FeatureCategory.AI,
+                        45,
+                        null,
+                        agedLiveAt),
                 learnerLive("ai_exam", "AI Exams", PlatformFeature.FeatureCategory.LMS, 50, null, agedLiveAt),
                 learnerHidden(
                         "global_certification",

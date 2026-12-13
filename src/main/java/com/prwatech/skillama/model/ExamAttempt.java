@@ -68,6 +68,39 @@ public class ExamAttempt {
     /** Client-reported focus violations (tab switches / fullscreen exits) — informational only. */
     private Integer violationCount;
 
+    /** Incremental violation event stream (server-appended during attempt). */
+    @Builder.Default
+    private List<ViolationEvent> violations = new ArrayList<>();
+
+    private Double riskScore;
+
+    @Builder.Default
+    private List<String> riskFlags = new ArrayList<>();
+
+    private String clientInstanceId;
+    private LocalDateTime consentAt;
+    private String accommodationProfileId;
+    private String deviceFingerprint;
+    private String clientIp;
+    private LocalDateTime endsAt;
+
+    @Builder.Default
+    private List<String> snapshotIds = new ArrayList<>();
+
+    @Builder.Default
+    private List<String> videoObjectKeys = new ArrayList<>();
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ViolationEvent {
+        private String type;
+        private LocalDateTime at;
+        private String meta;
+    }
+
     @Getter
     @Setter
     @Builder

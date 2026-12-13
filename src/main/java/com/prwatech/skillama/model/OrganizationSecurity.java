@@ -22,6 +22,9 @@ public class OrganizationSecurity {
     @Builder.Default
     private OrganizationPiiPolicy piiPolicy = new OrganizationPiiPolicy();
 
+    @Builder.Default
+    private ProctoringSettings proctoring = new ProctoringSettings();
+
     @Data
     @Builder
     @NoArgsConstructor
@@ -29,5 +32,31 @@ public class OrganizationSecurity {
     public static class OrganizationPiiPolicy {
         @Builder.Default
         private boolean showPhoneToManagers = false;
+    }
+
+    /**
+     * Org-level assessment integrity toggles. Product builds all capabilities;
+     * flags turn media/SEB/ambient on for an organization.
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ProctoringSettings {
+        @Builder.Default
+        private boolean webcamEnabled = false;
+        @Builder.Default
+        private boolean blockMultiMonitor = false;
+        @Builder.Default
+        private boolean sebRequired = false;
+        @Builder.Default
+        private boolean faceHeuristics = false;
+        @Builder.Default
+        private boolean ambientMic = false;
+        @Builder.Default
+        private boolean videoCapture = false;
+        /** When true, guest module quizzes stay light (copy-block only) or disabled. */
+        @Builder.Default
+        private boolean disableGuestFullProctoring = true;
     }
 }

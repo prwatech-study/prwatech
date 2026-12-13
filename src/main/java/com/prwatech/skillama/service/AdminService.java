@@ -940,6 +940,11 @@ public class AdminService {
                     .orElse(null);
         }
 
+        UserProfile.AssessmentAccommodation accommodation = profile != null
+                && profile.getAssessmentAccommodation() != null
+                ? profile.getAssessmentAccommodation()
+                : UserProfile.AssessmentAccommodation.builder().build();
+
         return UserAdminProfileDTO.builder()
                 .userId(user.getId())
                 .name(user.getName())
@@ -968,6 +973,49 @@ public class AdminService {
                 .courseEnrollments(courseEnrollments)
                 .recentReviews(recentReviews)
                 .passedModuleQuizzes(passedModuleQuizzes)
+                .assessmentAccommodation(UserAdminProfileDTO.AssessmentAccommodationDTO.builder()
+                        .waiveWebcam(accommodation.isWaiveWebcam())
+                        .extraTimeMinutes(accommodation.getExtraTimeMinutes() != null
+                                ? accommodation.getExtraTimeMinutes() : 0)
+                        .maxFocusViolations(accommodation.getMaxFocusViolations())
+                        .build())
+                .build();
+    }
+
+    public UserAdminProfileDTO.AssessmentAccommodationDTO updateAssessmentAccommodation(
+            String userId, UpdateAssessmentAccommodationRequestDTO request) {
+        userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        UserProfile profile = userProfileRepository.findByUserId(userId).orElseGet(() ->
+                UserProfile.builder()
+                        .userId(userId)
+                        .isGuest(false)
+                        .createdAt(IndiaTime.now())
+                        .updatedAt(IndiaTime.now())
+                        .build());
+        UserProfile.AssessmentAccommodation acc = profile.getAssessmentAccommodation() != null
+                ? profile.getAssessmentAccommodation()
+                : UserProfile.AssessmentAccommodation.builder().build();
+        if (request != null) {
+            if (request.getWaiveWebcam() != null) {
+                acc.setWaiveWebcam(request.getWaiveWebcam());
+            }
+            if (request.getExtraTimeMinutes() != null) {
+                acc.setExtraTimeMinutes(Math.max(0, Math.min(180, request.getExtraTimeMinutes())));
+            }
+            if (Boolean.TRUE.equals(request.getClearMaxFocusViolations())) {
+                acc.setMaxFocusViolations(null);
+            } else if (request.getMaxFocusViolations() != null) {
+                acc.setMaxFocusViolations(Math.max(1, Math.min(20, request.getMaxFocusViolations())));
+            }
+        }
+        profile.setAssessmentAccommodation(acc);
+        profile.setUpdatedAt(IndiaTime.now());
+        userProfileRepository.save(profile);
+        return UserAdminProfileDTO.AssessmentAccommodationDTO.builder()
+                .waiveWebcam(acc.isWaiveWebcam())
+                .extraTimeMinutes(acc.getExtraTimeMinutes() != null ? acc.getExtraTimeMinutes() : 0)
+                .maxFocusViolations(acc.getMaxFocusViolations())
                 .build();
     }
 

@@ -8,6 +8,7 @@ import com.prwatech.skillama.service.FreemiumService;
 import com.prwatech.skillama.service.ReferralShareService;
 import com.prwatech.skillama.service.LmsThemeService;
 import com.prwatech.skillama.service.ModuleQuizService;
+import com.prwatech.skillama.service.ProctoringPolicyService;
 import com.prwatech.skillama.service.UpgradeRequestService;
 import com.prwatech.skillama.service.PlatformFeatureRolloutService;
 import com.prwatech.skillama.service.ProgressReconciliationService;
@@ -40,6 +41,7 @@ public class UserProfileController {
     private final LmsThemeService lmsThemeService;
     private final ProgressReconciliationService progressReconciliationService;
     private final ModuleQuizService moduleQuizService;
+    private final ProctoringPolicyService proctoringPolicyService;
     private final JwtUtils jwtUtils;
     private final SkillamaAuthSupport skillamaAuthSupport;
     private final com.prwatech.skillama.service.AiUsageService aiUsageService;
@@ -262,6 +264,58 @@ public class UserProfileController {
         try {
             return ResponseEntity.ok(moduleQuizService.submitAttempt(
                     profilingSessionId(sessionId, userId), userId, request));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(409).body(Map.of(
+                    "status", "error", "message", e.getMessage(), "code", "SESSION_LOCKED"));
+        }
+    }
+
+    @GetMapping("/proctoring-policy")
+    public ResponseEntity<?> proctoringPolicy(HttpServletRequest httpRequest) {
+        String userId = getUserIdFromRequest(httpRequest);
+        if (userId == null) {
+            return ResponseEntity.status(401).build();
+        }
+        return ResponseEntity.ok(proctoringPolicyService.learnerPolicy(userId));
+    }
+
+    @PostMapping("/module-quiz/sessions/{quizSessionId}/violations")
+    public ResponseEntity<?> appendModuleQuizViolation(
+            @PathVariable String quizSessionId,
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest) {
+        String sessionId = getSessionIdFromRequest(httpRequest);
+        String userId = getUserIdFromRequest(httpRequest);
+        if (sessionId == null && userId == null) {
+            return ResponseEntity.status(401).build();
+        }
+        try {
+            int count = moduleQuizService.appendViolation(
+                    profilingSessionId(sessionId, userId),
+                    userId,
+                    quizSessionId,
+                    body != null ? body.get("type") : null,
+                    body != null ? body.get("meta") : null);
+            return ResponseEntity.ok(Map.of("violationCount", count));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/module-quiz/sessions/{quizSessionId}/consent")
+    public ResponseEntity<?> recordModuleQuizConsent(
+            @PathVariable String quizSessionId,
+            HttpServletRequest httpRequest) {
+        String sessionId = getSessionIdFromRequest(httpRequest);
+        String userId = getUserIdFromRequest(httpRequest);
+        if (sessionId == null && userId == null) {
+            return ResponseEntity.status(401).build();
+        }
+        try {
+            moduleQuizService.recordConsent(profilingSessionId(sessionId, userId), userId, quizSessionId);
+            return ResponseEntity.ok(Map.of("status", "ok"));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
         }

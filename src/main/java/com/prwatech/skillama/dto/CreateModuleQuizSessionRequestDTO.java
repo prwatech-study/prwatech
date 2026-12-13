@@ -19,4 +19,6 @@ public class CreateModuleQuizSessionRequestDTO {
     private String courseId;
     private String moduleName;
     private List<String> topics;
+    /** Locks the live quiz session to one browser tab/device. */
+    private String clientInstanceId;
 }

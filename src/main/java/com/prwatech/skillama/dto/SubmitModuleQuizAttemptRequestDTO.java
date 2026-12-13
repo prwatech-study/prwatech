@@ -19,4 +19,7 @@ public class SubmitModuleQuizAttemptRequestDTO {
     private String sessionId;
     /** questionId (string key) -> selected option key (A/B/C/D) */
     private Map<String, String> answers;
+    /** Client-reported focus/tab violations; merged with server event stream as max(client, server). */
+    private Integer violationCount;
+    private String clientInstanceId;
 }

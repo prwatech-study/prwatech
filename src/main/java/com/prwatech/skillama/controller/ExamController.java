@@ -1,5 +1,6 @@
 package com.prwatech.skillama.controller;
 
+import com.prwatech.skillama.dto.AppendExamViolationRequestDTO;
 import com.prwatech.skillama.dto.GlobalAiExamCourseRequestDTO;
 import com.prwatech.skillama.dto.GlobalCertificationExamRequestDTO;
 import com.prwatech.skillama.dto.StartCertificationExamRequestDTO;
@@ -14,6 +15,7 @@ import com.prwatech.skillama.service.GlobalAiExamCourseService;
 import com.prwatech.skillama.service.CertificationQuestionBankService;
 import com.prwatech.skillama.service.GlobalCertificationExamService;
 import com.prwatech.skillama.service.PlatformFeatureRolloutService;
+import com.prwatech.skillama.service.ProctoringMediaService;
 import com.prwatech.skillama.service.SkillamaAuthSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -45,6 +47,7 @@ public class ExamController {
     private final CertificationQuestionBankService certificationQuestionBankService;
     private final AdminPermissionService adminPermissionService;
     private final PlatformFeatureRolloutService platformFeatureRolloutService;
+    private final ProctoringMediaService proctoringMediaService;
 
     @GetMapping("/certifications")
     public ResponseEntity<?> listCertifications(
@@ -284,15 +287,21 @@ public class ExamController {
     /** Starts the exam clock and returns the questions — see ExamService.beginAttempt. */
     @PostMapping("/sessions/{examSessionId}/begin")
     public ResponseEntity<?> beginAttempt(
-            @PathVariable String examSessionId, HttpServletRequest httpRequest) {
+            @PathVariable String examSessionId,
+            @RequestBody(required = false) Map<String, String> body,
+            HttpServletRequest httpRequest) {
         String userId = resolveUserId(httpRequest);
         if (userId == null) {
             return unauthorized();
         }
         try {
-            return ResponseEntity.ok(examService.beginAttempt(userId, examSessionId));
+            String clientInstanceId = body != null ? body.get("clientInstanceId") : null;
+            return ResponseEntity.ok(examService.beginAttempt(userId, examSessionId, clientInstanceId));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("status", "error", "message", e.getMessage(), "code", "SESSION_LOCKED"));
         }
     }
 
@@ -307,6 +316,97 @@ public class ExamController {
             return ResponseEntity.ok(examService.submitAttempt(userId, request));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
+    }
+
+    /** Incremental proctoring violation during a live exam session. */
+    @PostMapping("/sessions/{examSessionId}/violations")
+    public ResponseEntity<?> appendViolation(
+            @PathVariable String examSessionId,
+            @RequestBody AppendExamViolationRequestDTO body,
+            HttpServletRequest httpRequest) {
+        String userId = resolveUserId(httpRequest);
+        if (userId == null) {
+            return unauthorized();
+        }
+        try {
+            if (body == null) {
+                body = new AppendExamViolationRequestDTO();
+            }
+            body.setExamSessionId(examSessionId);
+            int count = examService.appendViolation(userId, body);
+            return ResponseEntity.ok(Map.of("status", "ok", "violationCount", count));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/sessions/{examSessionId}/consent")
+    public ResponseEntity<?> recordConsent(
+            @PathVariable String examSessionId, HttpServletRequest httpRequest) {
+        String userId = resolveUserId(httpRequest);
+        if (userId == null) {
+            return unauthorized();
+        }
+        try {
+            examService.recordConsent(userId, examSessionId);
+            return ResponseEntity.ok(Map.of("status", "ok"));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        }
+    }
+
+    /** Silent webcam still during a live exam (org webcam policy). */
+    @PostMapping("/sessions/{examSessionId}/snapshots")
+    public ResponseEntity<?> uploadSnapshot(
+            @PathVariable String examSessionId,
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest) {
+        String userId = resolveUserId(httpRequest);
+        if (userId == null) {
+            return unauthorized();
+        }
+        try {
+            examService.assertSessionOwnedBy(userId, examSessionId);
+            var snap = proctoringMediaService.storeSnapshotBase64(
+                    "exam", examSessionId, userId, body != null ? body.get("image") : null);
+            return ResponseEntity.ok(Map.of("status", "ok", "snapshotId", snap.getId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("status", "error", "message", "Snapshot upload failed"));
+        }
+    }
+
+    /** Short video segment during a live exam (org videoCapture). Body: base64 webm. */
+    @PostMapping("/sessions/{examSessionId}/video")
+    public ResponseEntity<?> uploadVideoChunk(
+            @PathVariable String examSessionId,
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest) {
+        String userId = resolveUserId(httpRequest);
+        if (userId == null) {
+            return unauthorized();
+        }
+        try {
+            String b64 = body != null ? body.get("chunk") : null;
+            if (b64 == null || b64.isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("status", "error", "message", "chunk is required"));
+            }
+            String raw = b64.contains(",") ? b64.substring(b64.indexOf(',') + 1) : b64;
+            byte[] bytes = java.util.Base64.getDecoder().decode(raw);
+            if (bytes.length > 2_500_000) {
+                return ResponseEntity.badRequest().body(Map.of("status", "error", "message", "chunk too large"));
+            }
+            String contentType = body.getOrDefault("contentType", "video/webm");
+            String key = examService.appendVideoChunk(userId, examSessionId, bytes, contentType);
+            return ResponseEntity.ok(Map.of("status", "ok", "objectKey", key));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "error", "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("status", "error", "message", "Video upload failed"));
         }
     }
 

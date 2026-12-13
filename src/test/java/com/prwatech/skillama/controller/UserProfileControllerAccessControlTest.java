@@ -52,6 +52,7 @@ class UserProfileControllerAccessControlTest {
     @Mock private LmsThemeService lmsThemeService;
     @Mock private ProgressReconciliationService progressReconciliationService;
     @Mock private ModuleQuizService moduleQuizService;
+    @Mock private com.prwatech.skillama.service.ProctoringPolicyService proctoringPolicyService;
     @Mock private JwtUtils jwtUtils;
     @Mock private SkillamaAuthSupport skillamaAuthSupport;
     @Mock private AiUsageService aiUsageService;
@@ -77,6 +78,7 @@ class UserProfileControllerAccessControlTest {
                 lmsThemeService,
                 progressReconciliationService,
                 moduleQuizService,
+                proctoringPolicyService,
                 jwtUtils,
                 skillamaAuthSupport,
                 aiUsageService,

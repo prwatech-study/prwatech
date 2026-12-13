@@ -1540,6 +1540,19 @@ public class AdminController {
         }
     }
 
+    @GetMapping("/ai-exams/{attemptId}")
+    public ResponseEntity<?> getAiExamAttemptDetail(
+            @PathVariable String attemptId, HttpServletRequest request) {
+        try {
+            assertModulePermission(request, AdminModule.AI_EXAMS, AdminPermissionAction.READ);
+            return ResponseEntity.ok(new ApiResponse<>(200, examService.getAdminAttemptDetail(attemptId)));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(400, null));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        }
+    }
+
     /**
      * Monitor Module Quiz attempts across all learners (score, pass/fail, module, course, time).
      */
@@ -2084,6 +2097,22 @@ public class AdminController {
         try {
             assertModulePermission(request, AdminModule.USERS, AdminPermissionAction.READ);
             return ResponseEntity.ok(new ApiResponse<>(200, adminService.getUserAdminProfile(userId)));
+        } catch (ResourceNotFoundException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiResponse<>(404, null));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(401, null));
+        }
+    }
+
+    @PutMapping("/users/{userId}/assessment-accommodation")
+    public ResponseEntity<ApiResponse<UserAdminProfileDTO.AssessmentAccommodationDTO>> updateAssessmentAccommodation(
+            @PathVariable String userId,
+            @RequestBody UpdateAssessmentAccommodationRequestDTO body,
+            HttpServletRequest request) {
+        try {
+            assertModulePermission(request, AdminModule.USERS, AdminPermissionAction.UPDATE);
+            return ResponseEntity.ok(new ApiResponse<>(
+                    200, adminService.updateAssessmentAccommodation(userId, body)));
         } catch (ResourceNotFoundException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiResponse<>(404, null));
         } catch (Exception e) {

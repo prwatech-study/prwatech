@@ -35,4 +35,21 @@ public class AdminExamAttemptDTO {
     /** AI-generated at submission — surfaced here so admins can spot-check quality without querying Mongo directly. */
     private String overallFeedback;
     private String recommendationText;
+    /** Proctoring integrity signals for admin review. */
+    private Integer violationCount;
+    private Double riskScore;
+    private java.util.List<String> riskFlags;
+    private java.util.List<com.prwatech.skillama.model.ExamAttempt.ViolationEvent> violations;
+    private java.util.List<SnapshotLink> snapshots;
+    private LocalDateTime consentAt;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class SnapshotLink {
+        private String snapshotId;
+        private String url;
+        private LocalDateTime capturedAt;
+    }
 }

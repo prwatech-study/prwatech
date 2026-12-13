@@ -45,6 +45,13 @@ public class ModuleQuizSession {
     private LocalDateTime startedAt;
     private Integer timeLimitSeconds;
 
+    /** Incremental proctoring events during the live quiz session. */
+    @Builder.Default
+    private List<ModuleQuizAttempt.ViolationEvent> violations = new ArrayList<>();
+
+    private LocalDateTime consentAt;
+    private String clientInstanceId;
+
     @Getter
     @Setter
     @Builder

@@ -65,6 +65,8 @@ class ModuleQuizServiceTest {
     @Mock private SkillamaAiClient skillamaAiClient;
     @Mock private SkillamaUserRepository userRepository;
     @Mock private UserCourseService userCourseService;
+    @Mock private AssessmentIntegrityService assessmentIntegrityService;
+    @Mock private ProctoringPolicyService proctoringPolicyService;
 
     private ModuleQuizService service;
 
@@ -76,7 +78,12 @@ class ModuleQuizServiceTest {
     void setUp() {
         service = new ModuleQuizService(sessionRepository, attemptRepository,
                 userProfileRepository, courseRepository, curriculumRepository,
-                skillamaAiClient, userRepository, userCourseService);
+                skillamaAiClient, userRepository, userCourseService,
+                assessmentIntegrityService, proctoringPolicyService);
+        when(assessmentIntegrityService.evaluateModuleQuiz(anyInt(), any(), anyInt()))
+                .thenReturn(new AssessmentIntegrityService.IntegritySignals(List.of(), 0.0, null));
+        when(proctoringPolicyService.accommodationForUser(any()))
+                .thenReturn(UserProfile.AssessmentAccommodation.builder().build());
         when(sessionRepository.save(any(ModuleQuizSession.class))).thenAnswer(inv -> inv.getArgument(0));
         when(attemptRepository.save(any(ModuleQuizAttempt.class))).thenAnswer(inv -> {
             ModuleQuizAttempt a = inv.getArgument(0);

@@ -85,6 +85,10 @@ public class UserProfile {
     @Builder.Default
     private String preferredLocale = "en";
 
+    /** Per-learner assessment integrity accommodations (admin-set). */
+    @Builder.Default
+    private AssessmentAccommodation assessmentAccommodation = new AssessmentAccommodation();
+
     // Metadata
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -213,6 +217,21 @@ public class UserProfile {
         private LocalDateTime lastLostEmailSentAt;
         /** Streak length captured when a loss email was sent (dedupe). */
         private Integer lostNotifiedForStreak;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AssessmentAccommodation {
+        @Builder.Default
+        private boolean waiveWebcam = false;
+        /** Extra minutes added to exam/module-quiz time limit. */
+        @Builder.Default
+        private Integer extraTimeMinutes = 0;
+        /** Override max focus violations before auto-submit (null = platform default). */
+        private Integer maxFocusViolations;
     }
 }
 
