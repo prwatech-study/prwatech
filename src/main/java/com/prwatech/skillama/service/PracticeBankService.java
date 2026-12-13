@@ -139,19 +139,25 @@ public class PracticeBankService {
 
         int saved = 0;
         int rejected = 0;
+        String lastRejectReason = null;
         for (String topic : topics) {
             for (int i = 0; i < MAX_PROBLEMS_PER_TOPIC; i++) {
                 String difficulty = DIFFICULTIES[i % DIFFICULTIES.length];
                 try {
                     GeneratedPracticeProblemDTO draft = skillamaAiClient.generatePracticeProblem(
                             actor, courseId, courseName, topic, difficulty, language);
-                    if (validateAndSave(courseId, language, draft)) {
+                    String rejectReason = validateAndSave(courseId, language, draft);
+                    if (rejectReason == null) {
                         saved++;
                     } else {
                         rejected++;
+                        lastRejectReason = rejectReason;
+                        log.warn("Practice bank draft rejected course={} topic={} reason={}",
+                                courseId, topic, rejectReason);
                     }
                 } catch (Exception e) {
                     rejected++;
+                    lastRejectReason = e.getMessage() != null ? e.getMessage() : "generate failed";
                     log.warn("Practice bank generate failed for course={} topic={}: {}",
                             courseId, topic, e.getMessage());
                 }
@@ -161,14 +167,18 @@ public class PracticeBankService {
         summary.put("saved", saved);
         summary.put("rejected", rejected);
         summary.put("finishedAt", IndiaTime.now().toString());
+        if (lastRejectReason != null && saved == 0) {
+            summary.put("error", "All drafts rejected. Last reason: " + lastRejectReason);
+        }
         lastResults.put(courseId, summary);
         log.info("Practice bank regenerate finished courseId={} bankKind={} saved={} rejected={}",
                 courseId, PracticeBanks.bankKindFor(courseId), saved, rejected);
     }
 
-    private boolean validateAndSave(String courseId, String language, GeneratedPracticeProblemDTO draft) {
+    /** @return null when published; otherwise a short reject reason for logs/status. */
+    private String validateAndSave(String courseId, String language, GeneratedPracticeProblemDTO draft) {
         if (draft == null || !StringUtils.hasText(draft.getTitle())) {
-            return false;
+            return "missing title";
         }
         String ref = draft.getReferenceSolution() != null
                 ? draft.getReferenceSolution().get(language) : null;
@@ -176,23 +186,23 @@ public class PracticeBankService {
             ref = draft.getReferenceSolution().values().stream().findFirst().orElse(null);
         }
         if (!StringUtils.hasText(ref)) {
-            return false;
+            return "missing referenceSolution";
         }
 
         List<Map<String, Object>> cases = new ArrayList<>();
         appendCases(cases, draft.getVisibleTests());
         appendCases(cases, draft.getHiddenTests());
         if (cases.size() < 2) {
-            return false;
+            return "fewer than 2 test cases";
         }
 
         CompilerCatalog.Profile profile = CompilerCatalog.resolve(language, language);
         if (profile.kind() == CompilerCatalog.Kind.NONE || profile.lambdaFamily() == null) {
-            return false;
+            return "unsupported language profile: " + language;
         }
         String runtime = profile.select(null) != null ? profile.select(null).id() : null;
         if (runtime == null) {
-            return false;
+            return "no runtime for language: " + language;
         }
 
         CompilerSandboxService.JudgeResult judged;
@@ -201,10 +211,10 @@ public class PracticeBankService {
                     profile.lambdaFamily(), runtime, ref, profile.preferPytest(), cases);
         } catch (Exception e) {
             log.warn("Practice bank QA judge failed: {}", e.getMessage());
-            return false;
+            return "judge error: " + e.getMessage();
         }
         if (judged.getPassed() != judged.getTotal() || judged.getTotal() == 0) {
-            return false;
+            return "reference failed QA (" + judged.getPassed() + "/" + judged.getTotal() + ")";
         }
 
         Set<String> tags = new LinkedHashSet<>();
@@ -239,7 +249,7 @@ public class PracticeBankService {
                 .generatedAt(IndiaTime.now())
                 .build();
         problemRepository.save(problem);
-        return true;
+        return null;
     }
 
     private static void appendCases(List<Map<String, Object>> out, List<GeneratedPracticeProblemDTO.TestCaseDTO> tests) {

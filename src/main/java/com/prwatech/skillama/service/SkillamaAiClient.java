@@ -64,12 +64,15 @@ public class SkillamaAiClient {
 
     private static final int AI_CONNECT_TIMEOUT_MS = 5_000;
     private static final int AI_READ_TIMEOUT_MS = 60_000;
+    /** Practice bank fill: full statement + tests + reference solution. */
+    private static final int PRACTICE_PROBLEM_READ_TIMEOUT_MS = 180_000;
     /** Batched certification exams (~50–60 Q) can take several minutes. */
     private static final int CERT_EXAM_READ_TIMEOUT_MS = 600_000;
 
     private final AiUsageService aiUsageService;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate = buildRestTemplate(AI_READ_TIMEOUT_MS);
+    private final RestTemplate practiceProblemRestTemplate = buildRestTemplate(PRACTICE_PROBLEM_READ_TIMEOUT_MS);
     private final RestTemplate certExamRestTemplate = buildRestTemplate(CERT_EXAM_READ_TIMEOUT_MS);
 
     private static RestTemplate buildRestTemplate(int readTimeoutMs) {
@@ -1815,7 +1818,8 @@ public class SkillamaAiClient {
 
         ResponseEntity<String> response;
         try {
-            response = restTemplate.postForEntity(url, new HttpEntity<>(body, buildHeaders()), String.class);
+            response = practiceProblemRestTemplate.postForEntity(
+                    url, new HttpEntity<>(body, buildHeaders()), String.class);
         } catch (org.springframework.web.client.RestClientException e) {
             throw new IllegalStateException(
                     isTimeout(e)
