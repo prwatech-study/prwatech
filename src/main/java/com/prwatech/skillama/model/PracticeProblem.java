@@ -62,6 +62,11 @@ public class PracticeProblem {
     private Map<String, String> referenceSolution = new HashMap<>();
 
     private String editorialMd;
+    /**
+     * Learner catalog visibility. Null and true stay live so existing problems
+     * need no migration. False hides the problem from learners without deleting it.
+     */
+    private Boolean learnerVisible;
     private String generationStatus;
     private String contentHash;
     private String provenance;

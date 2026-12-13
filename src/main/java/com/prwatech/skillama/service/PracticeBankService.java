@@ -259,6 +259,7 @@ public class PracticeBankService {
                 .hiddenTests(toModelTests(draft.getHiddenTests()))
                 .referenceSolution(publishedRefs)
                 .editorialMd(draft.getEditorialMd())
+                .learnerVisible(true)
                 .generationStatus("published")
                 .provenance(global
                         ? "ai_generate_practice_problem_global"

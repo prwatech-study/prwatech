@@ -8,6 +8,7 @@ import com.prwatech.skillama.repository.PracticeUserProgressRepository;
 import com.prwatech.skillama.repository.SkillamaUserRepository;
 import com.prwatech.skillama.service.AdminPermissionService;
 import com.prwatech.skillama.service.PracticeBankService;
+import com.prwatech.skillama.service.PracticeService;
 import com.prwatech.skillama.service.SkillamaAuthSupport;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -15,6 +16,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import javax.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +44,41 @@ public class AdminPracticeController {
     private final SkillamaAuthSupport authSupport;
     private final AdminPermissionService adminPermissionService;
     private final PracticeBankService practiceBankService;
+
+    /**
+     * Master list of AI-generated problems. Omits reference solutions and hidden tests.
+     * {@code learnerVisible} is true when the stored flag is null, so existing rows stay live.
+     */
+    @GetMapping("/problems")
+    public ResponseEntity<?> problems(
+            @RequestParam(required = false) String courseId, HttpServletRequest request) {
+        if (requireAdmin(request) == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(buildCatalog(courseId));
+    }
+
+    @PutMapping("/problems/{id}/visibility")
+    public ResponseEntity<?> visibility(
+            @PathVariable String id,
+            @RequestBody Map<String, Object> body,
+            HttpServletRequest request) {
+        if (requireAdmin(request) == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (body == null || !(body.get("learnerVisible") instanceof Boolean)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "error", "message", "learnerVisible is required"));
+        }
+        PracticeProblem problem = problemRepository.findById(id).orElse(null);
+        if (problem == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("status", "error", "message", "Problem not found"));
+        }
+        problem.setLearnerVisible((Boolean) body.get("learnerVisible"));
+        problemRepository.save(problem);
+        return ResponseEntity.ok(toCatalogRow(problem));
+    }
 
     @GetMapping("/progress")
     public ResponseEntity<?> progress(
@@ -102,6 +142,46 @@ public class AdminPracticeController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"practice-progress.csv\"")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .body(body);
+    }
+
+    private String requireAdmin(HttpServletRequest request) {
+        String userId = authSupport.resolveUserIdFromRequest(request);
+        if (userId == null) {
+            return null;
+        }
+        adminPermissionService.requireAdminOrOwner(userId);
+        return userId;
+    }
+
+    private List<Map<String, Object>> buildCatalog(String courseId) {
+        List<PracticeProblem> problems = (courseId == null || courseId.isBlank())
+                ? problemRepository.findAll()
+                : problemRepository.findByCourseId(courseId);
+        problems.sort(Comparator
+                .comparing(PracticeProblem::getGeneratedAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(p -> p.getTitle() == null ? "" : p.getTitle(), String.CASE_INSENSITIVE_ORDER));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (PracticeProblem problem : problems) {
+            out.add(toCatalogRow(problem));
+        }
+        return out;
+    }
+
+    private static Map<String, Object> toCatalogRow(PracticeProblem problem) {
+        List<String> languages = problem.getPublishedLanguages() != null && !problem.getPublishedLanguages().isEmpty()
+                ? problem.getPublishedLanguages()
+                : problem.getLanguages();
+        Map<String, Object> row = new HashMap<>();
+        row.put("id", problem.getId());
+        row.put("courseId", problem.getCourseId());
+        row.put("title", problem.getTitle());
+        row.put("difficulty", problem.getDifficulty());
+        row.put("topicTags", problem.getTopicTags());
+        row.put("languages", languages);
+        row.put("generatedAt", problem.getGeneratedAt());
+        row.put("learnerVisible", PracticeService.isLearnerVisible(problem));
+        row.put("statementMd", problem.getStatementMd());
+        return row;
     }
 
     private List<Map<String, Object>> buildRows(String courseId) {

@@ -68,7 +68,7 @@ public class PracticeService {
     public List<Map<String, Object>> listTopics(String courseId) {
         Map<String, Long> counts = new HashMap<>();
         for (PracticeProblem p : problemRepository.findByCourseId(courseId)) {
-            if (p.getTopicTags() == null) continue;
+            if (!isLearnerVisible(p) || p.getTopicTags() == null) continue;
             for (String tag : p.getTopicTags()) {
                 if (!StringUtils.hasText(tag)) continue;
                 counts.merge(tag.trim(), 1L, Long::sum);
@@ -85,6 +85,9 @@ public class PracticeService {
         List<PracticeProblem> all = problemRepository.findByCourseId(courseId);
         List<Map<String, Object>> out = new ArrayList<>();
         for (PracticeProblem p : all) {
+            if (!isLearnerVisible(p)) {
+                continue;
+            }
             if (StringUtils.hasText(tag) && (p.getTopicTags() == null || p.getTopicTags().stream()
                     .noneMatch(t -> tag.equalsIgnoreCase(t)))) {
                 continue;
@@ -109,9 +112,23 @@ public class PracticeService {
         return out;
     }
 
-    public Map<String, Object> getProblem(String userId, String problemId) {
-        PracticeProblem p = problemRepository.findById(problemId)
+    /** Null or true is live. False is hidden from learners and kept in the bank. */
+    public static boolean isLearnerVisible(PracticeProblem problem) {
+        return problem != null
+                && (problem.getLearnerVisible() == null || Boolean.TRUE.equals(problem.getLearnerVisible()));
+    }
+
+    private PracticeProblem requireLearnerProblem(String problemId) {
+        PracticeProblem problem = problemRepository.findById(problemId)
                 .orElseThrow(() -> new IllegalArgumentException("Problem not found"));
+        if (!isLearnerVisible(problem)) {
+            throw new IllegalArgumentException("Problem not found");
+        }
+        return problem;
+    }
+
+    public Map<String, Object> getProblem(String userId, String problemId) {
+        PracticeProblem p = requireLearnerProblem(problemId);
         PracticeUserProgress progress = progressRepository.findByUserIdAndProblemId(userId, problemId).orElse(null);
         Map<String, Object> dto = new HashMap<>();
         dto.put("id", p.getId());
@@ -139,8 +156,7 @@ public class PracticeService {
     }
 
     public void saveDraft(String userId, String problemId, String code, String language) {
-        problemRepository.findById(problemId)
-                .orElseThrow(() -> new IllegalArgumentException("Problem not found"));
+        requireLearnerProblem(problemId);
         PracticeUserProgress progress = progressRepository.findByUserIdAndProblemId(userId, problemId)
                 .orElseGet(() -> PracticeUserProgress.builder()
                         .userId(userId)
@@ -163,14 +179,13 @@ public class PracticeService {
             String language,
             boolean submit,
             String idempotencyKey) {
+        PracticeProblem problem = requireLearnerProblem(problemId);
         if (submit && StringUtils.hasText(idempotencyKey)) {
             var existing = attemptRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
             if (existing.isPresent()) {
                 return toAttemptResponse(existing.get(), false);
             }
         }
-        PracticeProblem problem = problemRepository.findById(problemId)
-                .orElseThrow(() -> new IllegalArgumentException("Problem not found"));
         if (!StringUtils.hasText(code)) {
             throw new IllegalArgumentException("code is required");
         }
@@ -278,8 +293,7 @@ public class PracticeService {
     }
 
     public Map<String, Object> requestHint(String userId, String problemId, String failingVisible) {
-        PracticeProblem problem = problemRepository.findById(problemId)
-                .orElseThrow(() -> new IllegalArgumentException("Problem not found"));
+        PracticeProblem problem = requireLearnerProblem(problemId);
         PracticeUserProgress progress = progressRepository.findByUserIdAndProblemId(userId, problemId)
                 .orElseGet(() -> PracticeUserProgress.builder()
                         .userId(userId)
@@ -319,8 +333,7 @@ public class PracticeService {
     }
 
     public Map<String, Object> unlockSolution(String userId, String problemId) {
-        PracticeProblem problem = problemRepository.findById(problemId)
-                .orElseThrow(() -> new IllegalArgumentException("Problem not found"));
+        PracticeProblem problem = requireLearnerProblem(problemId);
         PracticeUserProgress progress = progressRepository.findByUserIdAndProblemId(userId, problemId)
                 .orElseThrow(() -> new IllegalArgumentException("No progress yet — submit at least once"));
         if (!isSolutionUnlocked(progress)) {
