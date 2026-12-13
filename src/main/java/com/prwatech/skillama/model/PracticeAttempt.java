@@ -51,8 +51,9 @@ public class PracticeAttempt {
     public static class CaseSummary {
         private String name;
         private String verdict;
-        /** Redacted for hidden cases on client responses. */
+        /** Program output. Shown for locked cases. Input stays hidden. */
         private String actual;
+        /** Expected output. Shown for locked cases, including a pass. */
         private String expected;
         private Boolean hidden;
     }

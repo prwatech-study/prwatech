@@ -127,6 +127,7 @@ public class PracticeService {
         dto.put("timeLimitMs", p.getTimeLimitMs());
         dto.put("starterCode", p.getStarterCode());
         dto.put("visibleTests", toClientVisibleTests(p.getVisibleTests()));
+        dto.put("hiddenCaseCount", p.getHiddenTests() != null ? p.getHiddenTests().size() : 0);
         dto.put("status", progress != null && progress.getStatus() != null ? progress.getStatus() : "unsolved");
         dto.put("solutionViewed", progress != null && Boolean.TRUE.equals(progress.getSolutionViewed()));
         dto.put("failedSubmitCount", progress != null && progress.getFailedSubmitCount() != null
@@ -226,8 +227,8 @@ public class PracticeService {
                 summaries.add(PracticeAttempt.CaseSummary.builder()
                         .name(c.getName())
                         .verdict(c.getVerdict())
-                        .actual(hidden ? null : c.getActual())
-                        .expected(hidden ? null : c.getExpected())
+                        .actual(c.getActual())
+                        .expected(c.getExpected())
                         .hidden(hidden)
                         .build());
             }
